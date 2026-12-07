@@ -12,6 +12,7 @@ const ALIASES = {
   'z.ai': 'zhipu',
   'zai-coding': 'zhipu',
   'zai-coding-cn': 'zhipu',
+  zai: 'zhipu',
   kimi: 'moonshot',
   moonshot: 'moonshot',
   'kimi-coding': 'moonshot',
