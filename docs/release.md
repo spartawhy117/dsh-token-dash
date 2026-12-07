@@ -30,6 +30,7 @@
    ```
 
    语种口径：市场以中文为绝对主导（6379 条中中文单句 100.0%，纯英文仅 1 条），`description.zh` 是主要展示面；`description.en` 是上游**必填**字段，必须同步保持准确。描述不得带营销词，其中的数字与 API 名会被逐条对码核实。
+3d. **图标核对**：`package.json#icon` 指向包内相对路径（当前是 `docs/pic/icon.png`，与 README 头图同一张），必须同时列入 `files` 才会随包发布；只接受 SVG / PNG / JPEG / WebP、不超过 256 KiB。DSH「已安装插件」列表读的就是这个字段（或导出的 `<包名>/icon`），`npm test` 的 `manifest.test.mjs` 会挡住路径越界、超限与漏出包。
 4. **CHANGELOG 预览**：输出正式块完整 `新增 / 修改` 预览，等用户确认后再继续。
 5. **测试**：`npm test`（L1）+ `npm run e2e` 全绿。
 6. **提交**：`git add -A && git commit -m "chore: release X.Y.Z" && git push`；确认无 `.tmp/`、`build/`、凭证。
