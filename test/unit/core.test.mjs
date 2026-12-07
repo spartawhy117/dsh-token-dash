@@ -208,6 +208,23 @@ test('选卡：宿主路由名与快照 id 不同字面时仍能命中（归一�
   assert.equal(buildSummary(state, { budgets: {} }, now, providers, 'deepseek-official').currentProviderId, 'deepseek-official')
 })
 
+test('选卡：DSH 内置路由名 zai 归一到 zhipu，账本行并入订阅卡而非单独出 API 卡', () => {
+  const now = new Date(2026, 10, 1, 12, 0, 0).getTime()
+  const state = emptyState()
+  addRecord(state, { ts: now, provider: 'zai', model: 'glm-5.4', input: 1000, cacheRead: 0, cacheWrite: 0, output: 100 })
+  const providers = [
+    { id: 'deepseek-official', kind: 'api', currency: 'CNY' },
+    { id: 'zhipu', kind: 'subscription', currency: 'CNY' },
+  ]
+  const summary = buildSummary(state, { budgets: {} }, now, providers, 'zai')
+  assert.equal(summary.activeProviderId, 'zhipu')
+  assert.equal(summary.currentProviderId, 'zhipu')
+  assert.equal(summary.providers.some((item) => item.id === 'zai'), false)
+  const zhipu = summary.providers.find((item) => item.id === 'zhipu')
+  assert.equal(zhipu.kind, 'subscription')
+  assert.equal(zhipu.usage.todayTokens, 1100)
+})
+
 test('选卡三级回退：全空时回落首卡', () => {
   const now = new Date(2026, 10, 1, 12, 0, 0).getTime()
   const state = emptyState()

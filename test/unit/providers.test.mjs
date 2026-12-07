@@ -19,6 +19,8 @@ test('registry descriptors keep the nine-provider contract', () => {
   assert.equal(pricingLinks().length, 9)
   assert.equal(providerLabel('deepseek-account'), 'DeepSeek')
   assert.equal(providerLabel('zai-coding'), 'Zhipu AI')
+  assert.equal(normalizeProvider('zai'), 'zhipu')
+  assert.equal(providerLabel('zai'), 'Zhipu AI')
   assert.equal(providerLabel('opencode'), 'OpenCode Go')
   assert.equal(providerLabel('commandcode'), 'Command Code')
   assert.equal(providerLabel('ollama-cloud'), 'Ollama')
