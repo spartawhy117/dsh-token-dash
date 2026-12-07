@@ -4,6 +4,28 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.6.2] - 2026-12-08
+
+### 中文
+
+#### 新增
+
+- 插件在「已安装插件」列表中显示自己的图标（与 README 头图同一张），不再与其他插件共用默认图标。
+
+#### 修改
+
+- GLM 订阅按 DSH 内置的 `zai` 供应商 id 配置后，用量归入 GLM 订阅卡：看板不再多出一张按 API 计费的 GLM 卡片，输入框旁的胶囊显示 5 小时 / 周订阅窗口而不是预算环，GLM 的 Tokens 只计订阅用量、不再折算成费用。
+
+### English
+
+#### Added
+
+- The plugin now shows its own icon (the README header artwork) in the installed-plugins list instead of sharing the default artwork with other plugins.
+
+#### Changes
+
+- GLM usage configured under DSH's built-in `zai` provider id now lands on the GLM subscription card: the board no longer shows a second, API-billed GLM card, the composer pill shows the 5-hour / weekly subscription windows instead of the budget ring, and GLM tokens count as subscription usage rather than being converted into a cost.
+
 ## [2.6.1] - 2026-12-06
 
 ### 中文
