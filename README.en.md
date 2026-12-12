@@ -87,7 +87,7 @@ Prices come from the community model-price-table ([Gitee mirror](https://gitee.c
 
 ## Install
 
-Requires DSH `0.2.1` or newer (the tested version is shown in the badge); DSH 0.2.2 itself requires Node **24.9+**.
+Requires DSH `0.2.1` or newer (the tested version is shown in the badge); the desktop app bundles its own runtime, so no separate Node install is needed.
 
 ```bash
 # Option 1: install from npm (recommended)
@@ -102,7 +102,7 @@ dsh plugin --profile desktop add /path/to/dsh-token-dash-x.y.z.tgz
 
 Update: run `update` with the same name, or use the update button on the right of "Pricing & version" in settings. The plugin checks once at every DSH start and every 4 hours while running; when a new version exists the button shows the version number directly. Remove: run `remove` with the same name; data stays in `$DSH_HOME/dsh-token-dash/`.
 
-> If the plugin disappears from the profile after a DSH 0.2.2 upgrade, reinstall the same tarball. The ledger and settings are not deleted with the plugin package.
+> If the plugin disappears from the profile after a DSH upgrade, reinstall it the same way you installed it (npm / GitHub / tarball). The ledger and settings are not deleted with the plugin package.
 
 ## Compatibility & limitations
 

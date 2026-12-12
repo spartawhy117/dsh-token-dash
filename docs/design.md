@@ -386,7 +386,7 @@ docs/            本目录
 12. **不做 Cookie / 本机登录态**：凭据会过期或越界读用户目录。
 13. **升级不迁移数据**：账本与设置独立于 profile；跨机走导出 / 导入。
 14. **P3 自持滚动与 4px 间距**：间距只用 4 / 8 / 12 / 16 / 24 / 32。
-15. **DSH 0.2.2 兼容基线**：验证过 `slots / layout / webServer / sessionPersistence / credentials`。
+15. **DSH 兼容基线**：`0.2.2` 全项验证过 `slots / layout / webServer / sessionPersistence / credentials`；`0.3.0-rc.1` 实机验证 2.6.2 正常加载与取数（三槽挂载 / 余额 / 订阅窗口 / 价目表），未重跑全项走查。
 16. **两条独立链路**：算钱链零凭据，查余额链唯一用 Key；只在 `provider` 字符串上交叉（见 §两条独立链路）。
 17. **只做到 L2**：记录 + 估算 + 纠偏，不承诺账单级精确。
 18. **第三方 provider 按 feature 接入**：先定形态，两者都要时拆两个 feature。

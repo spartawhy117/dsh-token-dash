@@ -85,7 +85,7 @@
 
 ## 安装
 
-需要 DSH `0.2.1` 或更新版本（已验证版本见徽章）；DSH 0.2.2 自身要求 Node **24.9+**。
+需要 DSH `0.2.1` 或更新版本（已验证版本见徽章）；桌面版自带运行时，不用单独安装 Node。
 
 ```bash
 # 方式一：npm 安装（推荐）
@@ -100,7 +100,7 @@ dsh plugin --profile desktop add /path/to/dsh-token-dash-x.y.z.tgz
 
 更新：`update` 同名命令，或在插件设置页「价格与版本」右侧的更新按钮内完成——每次启动 DSH 与运行中每 4 小时会自动检查，发现新版本时按钮直接显示版本号。卸载：`remove` 同名命令，数据保留在 `$DSH_HOME/dsh-token-dash/`。
 
-> DSH 0.2.2 升级后如果插件从 profile 消失，重装同一个 tarball 即可；账本与设置不随插件包删除。
+> 升级 DSH 后如果插件从 profile 消失，按原来的方式重装一遍即可（npm / GitHub / tarball 任选）；账本与设置不随插件包删除。
 
 ## 兼容与限制
 
