@@ -313,7 +313,7 @@ export function usageUrl(baseURL) {
 | L1 | npm test | 全绿 |
 | L2 | npm run e2e | 全绿；P3 卡余额、P1/P2 当前 provider 余额、官方无回归 |
 | 提交 | git status 仅本次相关文件；commit + push | 提交 SHA 可查，工作区无无关文件 |
-| local 包 | 按 dsh-token-dash-release 本地打包流程：确认 base 与下一个 -local.N，更新 package/e2e fixture/CHANGELOG local 块，再跑 npm test + npm run e2e，npm run pack | 已出 build/dsh-token-dash-2.7.0-local.1.tgz；安装验证被 profile 的 pnpm store 冲突阻断 |
+| local 包 | 按 dsh-token-dash-release 本地打包流程：确认 base 与下一个 -local.N，更新 package/e2e fixture/CHANGELOG local 块，再跑 npm test + npm run e2e，npm run pack | build/dsh-token-dash-2.7.0-local.1.tgz 已出；desktop profile 已安装，临时 web profile 加载验证通过 |
 | 安装验证 | 可选：dsh plugin --profile desktop add build/....tgz，重启后查看自定义 provider 卡 | 卡上显示读取到的余额；确定性失效显示 —；瞬时失败有旧值保留并标 stale |
 | 回写 | 更新本 doc §3.0/§5/§九 与 plan 状态 | 状态到“待验收”，记录测试与包路径 |
 
@@ -391,4 +391,4 @@ export function usageUrl(baseURL) {
 | P1/P2/P3 布局零改动 | [已验证] | npm run e2e：UI assertions passed；P3 卡、P1/P2 取数与布局无回归 |
 | 余额币种显示 | [单测通过] | 核心单测：provider.currency=CNY + balance.currency=USD 时本地用量保留；client.js 仅 balanceText 一行 |
 | e2e 在 DSH 0.3 的鉴权/工作区兼容 | [已修复] | 先 /connect 换 API Cookie；进入工作区后再点会话；npm run e2e UI assertions passed |
-| local 包安装验证 | [待处理] | build/dsh-token-dash-2.7.0-local.1.tgz 已生成；desktop profile 安装被 pnpm store 位置冲突阻断（现有 store 在 AppData\Local\pnpm\store\v11，pnpm 想用用户目录 .pnpm\store\v11），未改动用户 profile |
+| local 包安装验证 | [已修复] | build/dsh-token-dash-2.7.0-local.1.tgz 已生成；用 pnpm_config_store_dir 指向现有 store 后，desktop profile 已安装 2.7.0-local.1；临时 web profile 的 /summary 返回 200，boot 日志为 2.7.0-local.1。运行中的 GUI 需重启后加载新版本 |
