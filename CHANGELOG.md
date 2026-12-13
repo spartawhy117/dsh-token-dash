@@ -4,6 +4,30 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.7.0-local.1] - 2026-12-14
+
+> 本地构建，未发布
+
+### 中文
+
+#### 新增
+
+- DSH 自定义 API provider 现在会自动读取 Sub2API `GET /v1/usage` 的 USD 余额并显示在现有 API 卡上，不需要在 token-dash 重复填写 URL / Key；非 Sub2API、非 USD 或失效时静默不显示，本地用量与费用估算不变。
+
+#### 修改
+
+- 余额金额按 `balance.currency` 显示；CNY 本地计价的 provider 卡上 USD 余额显示 `$` 而不是 `¥`。P1 / P2 / P3 布局不变。
+
+### English
+
+#### Added
+
+- Custom DSH API providers now read the USD balance from Sub2API `GET /v1/usage` and show it on the existing API card, with no extra URL or key entry in token-dash; non-Sub2API, non-USD, or invalid keys stay silent and local usage/cost estimates are unchanged.
+
+#### Changes
+
+- Balance amounts now use `balance.currency`, so a USD balance on a CNY-priced provider card shows `$` instead of `¥`. P1 / P2 / P3 layouts are unchanged.
+
 ## [2.6.2] - 2026-12-08
 
 ### 中文
