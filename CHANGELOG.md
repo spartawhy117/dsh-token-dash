@@ -4,9 +4,7 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [2.7.0-local.1] - 2026-12-14
-
-> 本地构建，未发布
+## [2.7.0] - 2026-12-14
 
 ### 中文
 
