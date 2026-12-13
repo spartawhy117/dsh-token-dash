@@ -348,7 +348,7 @@ export function usageUrl(baseURL) {
 | 自定义 baseURL 安全校验 | RSK-03 | 非法 URL / 重定向 / 元数据地址 mock，拒绝请求 | 单测通过 |
 | 设置变更后旧余额不残留 | RSK-06 | 修改 baseURL/ref 后缓存失效，重新探测 | 单测覆盖签名/缓存；真机待验 |
 | USD 余额在 CNY 本地计价的 provider 卡显示 $ 而不是 ¥ | REQ-02 / BND-05 | 注入 provider.currency=CNY + balance.currency=USD 的 fixture；断言货币符号为 $ | 核心单测通过；UI 待真机 |
-| 真实 Sub2API Key 手测 | RSK-01 / REQ-02 | 用户提供可用站点，核对余额与站点后台 | 后端模拟通过：本机 CC Switch Codex 当前中转站 /v1/usage 返回 200 / unrestricted / USD；用真实 baseURL+key 驱动 readCustomBalances 得到 balance≈32.41 USD；DSH 全链路待配置 |
+| 真实 Sub2API Key 手测 | RSK-01 / REQ-02 | 用户提供可用站点，核对余额与站点后台 | 临时 profile 全链路通过：本机 CC Switch Codex 当前中转站 /v1/usage 返回 200 / unrestricted / USD；DSH 读取 settings/credentials 后 /summary 与 P3 卡显示真实余额约 $31.82、本月已花 ¥0.00 |
 
 ## 六、遗留处置
 
@@ -386,9 +386,10 @@ export function usageUrl(baseURL) {
 
 | Issue | 状态 | 现象 / 结论 |
 |---|---|---|
-| settings 服务读取 | [部分验证] | e2e 日志无 adapter.balance skip，说明 ctx.get('settings') / llm 可用；真实自定义 provider 尚未配置 |
-| 真实 Sub2API 余额 | [部分验证] | 后端模拟通过：读取本机 CC Switch Codex 当前中转站，/v1/usage 返回 200、mode=unrestricted、unit=USD；真实 baseURL+key 驱动 readCustomBalances 得到 balance≈32.41 USD、kind/mode=api。DSH 配置与 UI 全链路仍待验证 |
+| settings 服务读取 | [已验证] | 临时 profile 写入 llm-pi-ai 自定义 provider 后，插件从 settings/llm/credentials 自动发现并取数 |
+| 真实 Sub2API 余额 | [已验证] | 临时 profile 全链路通过：读取本机 CC Switch Codex 当前中转站，/v1/usage 返回 200、mode=unrestricted、unit=USD；/summary 与 P3 卡显示真实余额约 $31.82、本月已花 ¥0.00 |
 | P1/P2/P3 布局零改动 | [已验证] | npm run e2e：UI assertions passed；P3 卡、P1/P2 取数与布局无回归 |
-| 余额币种显示 | [单测通过] | 核心单测：provider.currency=CNY + balance.currency=USD 时本地用量保留；client.js 仅 balanceText 一行 |
+| 余额币种显示 | [已验证] | P3 行文本：真实余额 $31.82，本月已花 ¥0.00；provider.currency=CNY 与 balance.currency=USD 分离正确 |
 | e2e 在 DSH 0.3 的鉴权/工作区兼容 | [已修复] | 先 /connect 换 API Cookie；进入工作区后再点会话；npm run e2e UI assertions passed |
-| local 包安装验证 | [已修复] | build/dsh-token-dash-2.7.0-local.1.tgz 已生成；用 pnpm_config_store_dir 指向现有 store 后，desktop profile 已安装 2.7.0-local.1；临时 web profile 的 /summary 返回 200，boot 日志为 2.7.0-local.1。运行中的 GUI 需重启后加载新版本 |
+| local 包安装验证 | [已修复] | build/dsh-token-dash-2.7.0-local.1.tgz 已生成；用 pnpm_config_store_dir 指向现有 store 后，desktop profile 已安装 2.7.0-local.1；重启后 boot 日志已为 2.7.0-local.1；临时 web profile 的 /summary 返回 200 |
+| 临时 profile 全链路 | [已验证] | 临时 DSH profile 配置本机中转站自定义 provider，插件自动读取余额；/summary 200，P3 卡显示 $31.82 / ¥0.00；desktop profile 重启后 boot 版本为 2.7.0-local.1 |
