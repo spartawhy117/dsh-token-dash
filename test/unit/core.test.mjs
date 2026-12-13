@@ -668,3 +668,22 @@ test('Qwen 国际站（USD 快照）：命中央行价目同样判未定价', ()
     resetPricingForTests()
   }
 })
+
+test('自定义 provider：本地 CNY 用量保留，余额 USD 用 balance.currency 显示', () => {
+  const now = new Date(2026, 11, 14, 10, 0, 0).getTime()
+  const state = emptyState()
+  addRecord(state, { ts: now, provider: 'acme-gateway', model: 'deepseek-flash', input: 1_000_000, output: 0 })
+  const summary = buildSummary(state, {}, now, [{
+    id: 'acme-gateway',
+    name: 'Acme Gateway',
+    kind: 'api',
+    currency: 'CNY',
+    balance: { amount: 6.57, currency: 'USD', status: 'ok', updatedAt: now },
+  }])
+  const acme = summary.providers.find((item) => item.id === 'acme-gateway')
+  assert.equal(acme.currency, 'CNY')
+  assert.equal(acme.balance.currency, 'USD')
+  assert.equal(acme.balance.amount, 6.57)
+  assert.ok(acme.usage.monthTokens > 0)
+  assert.ok(acme.usage.monthCost > 0)
+})

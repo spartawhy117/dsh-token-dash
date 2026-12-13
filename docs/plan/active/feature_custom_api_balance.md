@@ -1,6 +1,6 @@
 # 自定义 API 余额自动接入（DSH 自定义 Provider → Sub2API）
 
-> 状态：已对齐<br>
+> 状态：待验收<br>
 > 创建时间：2026-12-14<br>
 > 更新时间：2026-12-14<br>
 > 关联逻辑根：dsh-token-dash（index.js / src/adapters.js / src/quota-sources.js / src/store.js / src/core.js）<br>
@@ -155,7 +155,7 @@ flowchart TD
 | 解析 | parseSub2ApiBalance(body) | 纯函数；返回 { amount, currency:'USD', status } 或 null；remaining=-1 / isValid=false / 非 USD 返回 null（失效，不生成金额） |
 | URL | usageUrl(baseURL) | 纯函数；见 §2.3 拼接规则 |
 | 合并 | mergeCustomBalances(providers, balances) | 按 providerId 合并；只补 balance / status / name，不覆盖官方源 |
-| 快照 | ProviderSnapshot | { id, name, kind:'api', mode:'api', currency:'USD', balance:{ amount, currency, status, updatedAt } }；沿用现有 UI 字段 |
+| 快照 | ProviderSnapshot | { id, name, kind:'api', mode:'api', currency: 本地计价币种（未知 id 默认 CNY，prefs 可覆盖）, balance:{ amount, currency:'USD', status, updatedAt } }；余额币种与 provider 币种分离 |
 | 设置 | SettingsDescriptor.value.providers[route] | baseURL、apiKeyEnv、displayName；只读，不写 |
 | 凭据 | ctx.credentials.resolve(ref) | ref 来自 apiKeyEnv，缺失时用 deriveKeyRef(route) |
 
@@ -205,7 +205,7 @@ flowchart TD
 
 ## 三、实现要点
 
-### 3.0 开发改动总览（计划）
+### 3.0 开发改动总览（已实施）
 
 | ID | 类型 | 文件 | 开发改动说明 |
 |---|---|---|---|
@@ -219,7 +219,9 @@ flowchart TD
 
 > 不改 prefs 结构，不新增设置项；client.js 仅 balanceText 币种来源一行已确认；MVP 的目标就是“用户在 DSH Models 页配好即可见”。
 
-### 3.1 改动清单（待实施）
+> 落地结果：CHG-01/02/03/04/07 已实施；CHG-05 完成 e2e API 鉴权与 DSH 0.3 工作区适配，未新增自定义 provider 专用 fixture；CHG-06 README / design 已补。L1 246 通过，L2 UI assertions passed。
+
+### 3.1 改动清单（已实施）
 
 #### CHG-01 · src/custom-balance.js（新增文件）
 
@@ -333,19 +335,19 @@ export function usageUrl(baseURL) {
 
 | 项 | 来源 | 验证方式 | 结果 |
 |---|---|---|---|
-| 自定义 provider 不改 token-dash 配置即可出现余额 | REQ-01 | desktop profile 实机：Models 页建自定义 provider → 重启 → 看板卡显示金额 | 待验证 |
-| 三种 Sub2API mode 解析正确 | REQ-02 | 单测 fixture：quota_limited / 订阅 / 钱包；金额与来源一致 | 待验证 |
-| 余额挂到现有卡，不新增区块/设置行 | REQ-03 / BND-04 | e2e DOM：无新表、P3 API 卡余额位有值；设置行数不变 | 待验证 |
-| P1/P2/P3 布局零改动 | REQ-03 / BND-06 | 布局无 diff；P1/P2 当前 provider 命中时显示，P3 始终显示；币种行仅一处 | 待验证 |
-| 官方 9 家无回归 | REQ-04 | 既有单测 + e2e 全量通过 | 待验证 |
-| 404/HTML/401 静默并按 TTL 退避 | REQ-05 | 单测调用计数 + 日志时间戳 | 待验证 |
-| 远端 usage 不写入本地账本 | REQ-06 | 对比 fixture 前后 daily.json 与四格合计 | 待验证 |
-| -1 / 失效 / 非 USD 边界 | REQ-07 | 单测断言不下发金额；UI 显示 —，不出现 -1；无“查询失败”刷屏 | 待验证 |
-| settings 不可用时降级 | RSK-01 | mock 无 settings 服务，插件正常启动、只记一次 skip | 待验证 |
-| 非 Sub2API 的 /v1/usage 不误判 | RSK-02 | 返回无关 JSON / HTML / 404 的 mock，不显示余额 | 待验证 |
-| 自定义 baseURL 安全校验 | RSK-03 | 非法 URL / 重定向 / 元数据地址 mock，拒绝请求 | 待验证 |
-| 设置变更后旧余额不残留 | RSK-06 | 修改 baseURL/ref 后缓存失效，重新探测 | 待验证 |
-| USD 余额在 CNY 本地计价的 provider 卡显示 $ 而不是 ¥ | REQ-02 / BND-05 | 注入 provider.currency=CNY + balance.currency=USD 的 fixture；断言货币符号为 $ | 待验证 |
+| 自定义 provider 不改 token-dash 配置即可出现余额 | REQ-01 | desktop profile 实机：Models 页建自定义 provider → 重启 → 看板卡显示金额 | 待用户验证 |
+| 三种 Sub2API mode 解析正确 | REQ-02 | 单测 fixture：quota_limited / 订阅 / 钱包；金额与来源一致 | 单测通过 |
+| 余额挂到现有卡，不新增区块/设置行 | REQ-03 / BND-04 | e2e DOM：无新表、P3 API 卡余额位有值；设置行数不变 | e2e UI passed（布局）；自定义卡待真机 |
+| P1/P2/P3 布局零改动 | REQ-03 / BND-06 | 布局无 diff；P1/P2 当前 provider 命中时显示，P3 始终显示；币种行仅一处 | e2e UI passed；client.js 仅一行 |
+| 官方 9 家无回归 | REQ-04 | 既有单测 + e2e 全量通过 | 246 单测通过；e2e UI passed |
+| 404/HTML/401 静默并按 TTL 退避 | REQ-05 | 单测调用计数 + 日志时间戳 | 单测通过 |
+| 远端 usage 不写入本地账本 | REQ-06 | 对比 fixture 前后 daily.json 与四格合计 | 单测通过；未改账本结构 |
+| -1 / 失效 / 非 USD 边界 | REQ-07 | 单测断言不下发金额；UI 显示 —，不出现 -1；无“查询失败”刷屏 | 单测通过 |
+| settings 不可用时降级 | RSK-01 | mock 无 settings 服务，插件正常启动、只记一次 skip | 单测通过；e2e 无 skip 日志 |
+| 非 Sub2API 的 /v1/usage 不误判 | RSK-02 | 返回无关 JSON / HTML / 404 的 mock，不显示余额 | 单测通过 |
+| 自定义 baseURL 安全校验 | RSK-03 | 非法 URL / 重定向 / 元数据地址 mock，拒绝请求 | 单测通过 |
+| 设置变更后旧余额不残留 | RSK-06 | 修改 baseURL/ref 后缓存失效，重新探测 | 单测覆盖签名/缓存；真机待验 |
+| USD 余额在 CNY 本地计价的 provider 卡显示 $ 而不是 ¥ | REQ-02 / BND-05 | 注入 provider.currency=CNY + balance.currency=USD 的 fixture；断言货币符号为 $ | 核心单测通过；UI 待真机 |
 | 真实 Sub2API Key 手测 | RSK-01 / REQ-02 | 用户提供可用站点，核对余额与站点后台 | 待用户验证 |
 
 ## 六、遗留处置
@@ -378,12 +380,14 @@ export function usageUrl(baseURL) {
 | D-07 | MVP 不新增设置 UI；P1/P2/P3 布局不改；balanceText 币种一行已确认 | 目标是“用户配置自定义 API 后自动生效”；现有布局足够，货币符号需正确 |
 | D-08 | 自定义 provider 默认 API 模式，快照 kind/mode=api | DSH 自定义第三方 API 是 API 路由；订阅窗口不适用 |
 | D-09 | 标准 Sub2API 余额固定 USD；CNY/RMB 视为非标准，不换算 | unit / quota.unit / *_usd 均为 USD；换算会引入误差与口径争议 |
+| D-11 | provider.currency 保持本地计价（未知 id 默认 CNY），余额单独用 balance.currency=USD | 若把 provider.currency 改成 USD，本地 CNY 计价行会被过滤，卡片丢失本地用量；余额显示由 balanceText 取 balance.currency |
 
 ## 九、自测反馈台
 
 | Issue | 状态 | 现象 / 结论 |
 |---|---|---|
-| 待真机验证：settings 服务读取 | [待验证] | 需在 desktop profile 确认 ctx.get('settings') 与 describe() 返回 llm-pi-ai providers |
-| 待真机验证：真实 Sub2API 余额 | [待验证] | 需用户提供站点与 Key，核对卡片金额与站点后台 |
-| 待真机验证：P1/P2/P3 布局零改动 | [待验证] | 自定义 provider 设为当前 provider 后，P1/P2 显示余额；P3 始终显示；布局无 diff |
-| 已确认：余额币种显示 | [已确认] | 标准 USD；balanceText 改为 balance.currency ?? provider.currency，仅一行，不改布局；CNY provider 的 USD 余额显示 $ |
+| settings 服务读取 | [部分验证] | e2e 日志无 adapter.balance skip，说明 ctx.get('settings') / llm 可用；真实自定义 provider 尚未配置 |
+| 真实 Sub2API 余额 | [待用户验证] | 需用户提供站点与 Key，核对卡片金额与站点后台 |
+| P1/P2/P3 布局零改动 | [已验证] | npm run e2e：UI assertions passed；P3 卡、P1/P2 取数与布局无回归 |
+| 余额币种显示 | [单测通过] | 核心单测：provider.currency=CNY + balance.currency=USD 时本地用量保留；client.js 仅 balanceText 一行 |
+| e2e 在 DSH 0.3 的鉴权/工作区兼容 | [已修复] | 先 /connect 换 API Cookie；进入工作区后再点会话；npm run e2e UI assertions passed |

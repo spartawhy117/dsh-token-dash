@@ -2,7 +2,8 @@
  * External provider adapters. Endpoints and response semantics are copied from
  * the reference plugins; do not invent fields or percentages.
  */
-import { normalizeProvider, providerCurrency, providerLabel } from './providers.js'
+import { isSupportedProvider, normalizeProvider, providerCurrency, providerLabel } from './providers.js'
+import { deriveKeyRef, isSub2ApiShape, parseSub2ApiBalance, usageUrl } from './custom-balance.js'
 import {
   GLM_QUOTA_CN,
   KIMI_USAGES_CN,
@@ -718,6 +719,228 @@ export function toSnapshot(entry) {
   }
 }
 
+const CUSTOM_CACHE_PREFIX = 'custom:'
+const CUSTOM_MAX = 5
+const CUSTOM_MAX_BYTES = 256 * 1024
+const CUSTOM_TTL = {
+  ok: 60000,
+  unsupported: 86400000,
+  auth: 3600000,
+  'no-credential': 3600000,
+  error: 300000,
+}
+
+function customCacheKey(id) {
+  return `${CUSTOM_CACHE_PREFIX}${id}`
+}
+
+function customSignature(route) {
+  return `${route.baseURL}\n${route.credentialRef}`
+}
+
+function customTtl(kind, retryAfter) {
+  if (kind === 'limited') {
+    const seconds = Number(retryAfter)
+    return Number.isFinite(seconds) && seconds > 0 ? Math.max(10000, seconds * 1000) : 300000
+  }
+  return CUSTOM_TTL[kind] ?? CUSTOM_TTL.error
+}
+
+function pruneCustomCache(cache, activeIds) {
+  for (const key of [...cache.keys()]) {
+    if (!key.startsWith(CUSTOM_CACHE_PREFIX)) continue
+    if (!activeIds.has(key.slice(CUSTOM_CACHE_PREFIX.length))) cache.delete(key)
+  }
+}
+
+function readCustomProfiles(ctx) {
+  const settings = ctx.get?.('settings')
+  if (settings === undefined || typeof settings.describe !== 'function') return { ok: false, reason: 'no-settings' }
+  try {
+    const descriptors = settings.describe({ redactSecrets: true })
+    const descriptor = Array.isArray(descriptors) ? descriptors.find((item) => item?.ns === 'llm-pi-ai') : undefined
+    const providers = descriptor?.value?.providers
+    if (providers === null || typeof providers !== 'object' || Array.isArray(providers)) return { ok: false, reason: 'no-profile' }
+    return { ok: true, providers }
+  } catch {
+    return { ok: false, reason: 'settings-error' }
+  }
+}
+
+function readActiveProviders(ctx) {
+  const llm = ctx.get?.('llm')
+  if (llm === undefined || typeof llm.listProviders !== 'function') return { ok: false, reason: 'no-llm' }
+  try {
+    const list = llm.listProviders()
+    if (!Array.isArray(list)) return { ok: false, reason: 'no-llm' }
+    return { ok: true, list }
+  } catch {
+    return { ok: false, reason: 'no-llm' }
+  }
+}
+
+/** 只发现 DSH llm-pi-ai 中“活跃 + 自定义 + 有 baseURL”的路由；官方路由跳过。 */
+export function discoverCustomRoutes(ctx) {
+  const profiles = readCustomProfiles(ctx)
+  if (!profiles.ok) return { routes: [], skip: profiles.reason, total: 0 }
+  const active = readActiveProviders(ctx)
+  if (!active.ok) return { routes: [], skip: active.reason, total: 0 }
+
+  const activeNames = new Map()
+  for (const item of active.list) {
+    const id = normalizeProvider(item?.id)
+    if (id !== 'unknown') activeNames.set(id, typeof item?.name === 'string' ? item.name : id)
+  }
+
+  const routes = []
+  for (const [rawId, profile] of Object.entries(profiles.providers)) {
+    const id = normalizeProvider(rawId)
+    if (id === 'unknown' || isSupportedProvider(id)) continue
+    if (!activeNames.has(id)) continue
+    if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) continue
+    const baseURL = typeof profile.baseURL === 'string' ? profile.baseURL.trim() : ''
+    if (baseURL === '') continue
+    const credentialRef = typeof profile.apiKeyEnv === 'string' && profile.apiKeyEnv.trim() !== ''
+      ? profile.apiKeyEnv.trim()
+      : deriveKeyRef(id)
+    const label = typeof profile.displayName === 'string' && profile.displayName.trim() !== ''
+      ? profile.displayName.trim()
+      : activeNames.get(id) ?? id
+    routes.push({ id, name: label, baseURL, credentialRef })
+  }
+  routes.sort((left, right) => left.id.localeCompare(right.id))
+  return { routes: routes.slice(0, CUSTOM_MAX), skip: null, total: routes.length }
+}
+
+function probeOf(result) {
+  return {
+    ok: result.kind === 'ok',
+    mode: result.mode ?? null,
+    errorKind: result.kind === 'ok' ? null : result.errorKind ?? result.kind,
+    httpStatus: result.httpStatus ?? null,
+  }
+}
+
+async function requestCustomJson(url, headers) {
+  const response = await fetch(url, {
+    headers: { accept: 'application/json', ...headers },
+    signal: AbortSignal.timeout(TIMEOUT),
+    redirect: 'error',
+  })
+  const text = await response.text()
+  if (text.length > CUSTOM_MAX_BYTES) {
+    const error = new Error('body-too-large')
+    error.kind = 'parse'
+    throw error
+  }
+  let body = null
+  try { body = JSON.parse(text) } catch { body = null }
+  if (!response.ok) {
+    const error = new Error(`http-${response.status}`)
+    error.status = response.status
+    error.body = body
+    const retryAfter = Number(response.headers?.get?.('retry-after'))
+    if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfter = retryAfter
+    throw error
+  }
+  if (body === null) {
+    const error = new Error('invalid-json')
+    error.kind = 'parse'
+    throw error
+  }
+  return body
+}
+
+async function fetchCustomBalance(ctx, route) {
+  const url = usageUrl(route.baseURL)
+  if (url === null) return { kind: 'unsupported', errorKind: 'parse', reason: 'invalid-url' }
+  const key = await resolveKey(ctx, [route.credentialRef])
+  if (key === undefined) return { kind: 'no-credential' }
+  let body
+  try {
+    body = await requestCustomJson(url, { authorization: `Bearer ${key.value}` })
+  } catch (error) {
+    if (error?.kind === 'parse') return { kind: 'unsupported', errorKind: 'parse', reason: 'parse' }
+    const detail = errorDetail(error)
+    const status = Number(error?.status)
+    if (status === 401 || status === 403) return { kind: 'auth', errorKind: detail.kind, httpStatus: status }
+    if (status === 404) return { kind: 'unsupported', errorKind: detail.kind, httpStatus: status, reason: 'not-found' }
+    if (status === 429) return { kind: 'limited', errorKind: detail.kind, httpStatus: status, retryAfter: error?.retryAfter }
+    return { kind: 'error', errorKind: detail.kind, httpStatus: Number.isFinite(status) ? status : null }
+  }
+  if (!isSub2ApiShape(body)) return { kind: 'unsupported', errorKind: 'parse', reason: 'shape' }
+  const parsed = parseSub2ApiBalance(body)
+  if (parsed === null) return { kind: 'unsupported', errorKind: 'parse', reason: 'balance' }
+  return {
+    kind: 'ok',
+    mode: typeof body.mode === 'string' ? body.mode : null,
+    entry: {
+      id: route.id,
+      name: route.name,
+      kind: 'api',
+      mode: 'api',
+      // provider 币种保持本地计价（未知 id 默认 CNY，可被 prefs 覆盖）；余额自己的币种在 balance.currency。
+      currency: providerCurrency(route.id),
+      balance: { ...parsed, updatedAt: Date.now() },
+      fetchedAt: Date.now(),
+    },
+  }
+}
+
+function storeCustomResult(cache, key, route, result, previous, signature) {
+  const now = Date.now()
+  let data = null
+  if (result.kind === 'ok') data = result.entry
+  else if (result.kind === 'limited' && previous !== null) data = { ...previous, _rateLimited: true, _stale: true }
+  else if (result.kind === 'error' && previous !== null) data = { ...previous, _stale: true }
+  cache.set(key, {
+    at: now,
+    data,
+    until: now + customTtl(result.kind, result.retryAfter),
+    signature,
+    probe: { ...probeOf(result), provider: route.id },
+  })
+  return data
+}
+
+/**
+ * 读取所有活跃自定义 provider 的 Sub2API 余额。
+ * 成功 60s / 确定性失效 24h / 鉴权 1h / 瞬时错误 5min；自定义缓存键 custom:<id>。
+ * @returns {{ entries: object[], probes: object[], skip: string | null, total: number }}
+ */
+export async function readCustomBalances(ctx, cache) {
+  const discovered = discoverCustomRoutes(ctx)
+  const activeIds = new Set(discovered.routes.map((route) => route.id))
+  pruneCustomCache(cache, activeIds)
+  if (discovered.skip !== null) return { entries: [], probes: [], skip: discovered.skip, total: 0 }
+
+  const now = Date.now()
+  const settled = await Promise.allSettled(discovered.routes.map(async (route) => {
+    const key = customCacheKey(route.id)
+    const signature = customSignature(route)
+    const cached = cache.get(key)
+    const usable = cached?.signature === signature ? cached : null
+    if (usable !== null && now < (usable.until ?? 0)) {
+      return { entry: usable.data ?? null, probe: { ...(usable.probe ?? probeOf({ kind: 'unsupported' })), provider: route.id, cached: true } }
+    }
+    const result = await fetchCustomBalance(ctx, route)
+    const entry = storeCustomResult(cache, key, route, result, usable?.data ?? null, signature)
+    return { entry, probe: { ...probeOf(result), provider: route.id, cached: false } }
+  }))
+
+  const entries = []
+  const probes = []
+  for (const result of settled) {
+    if (result.status === 'fulfilled') {
+      if (result.value.entry !== null) entries.push(result.value.entry)
+      probes.push(result.value.probe)
+    } else {
+      probes.push({ provider: 'unknown', ok: false, errorKind: 'network', httpStatus: null, cached: false })
+    }
+  }
+  return { entries, probes, skip: null, total: discovered.total }
+}
+
 /**
  * Query configured providers; each failure is isolated. Balance/credits are always requested
  * (P2 shows them regardless of the P1-only toggle, #31). 空档原因挂在返回数组的 `misses` 上：
@@ -756,6 +979,16 @@ export async function readProviders(ctx, prefs, cache = new Map()) {
     value.currency = value.currency ?? providerCurrency(normalizeProvider(value.id))
     out.push(toSnapshot(value))
   })
+  const customStartedAt = Date.now()
+  const custom = await readCustomBalances(ctx, cache)
+  timings.push({ id: 'custom-balances', ms: Date.now() - customStartedAt })
+  for (const entry of custom.entries) {
+    if (visibleEntry(entry, prefs) !== true) continue
+    if (out.some((item) => item.id === entry.id)) continue
+    out.push(toSnapshot(entry))
+  }
+  out.customProbes = custom.probes
+  out.customSkip = custom.skip
   out.misses = misses
   out.failures = failures
   // 缓存命中的源计时趋近 0，最慢者即真实拖慢探测的源

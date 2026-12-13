@@ -236,7 +236,7 @@ export function apply(ctx) {
   let prefs
   let state
   let providerCache = new Map()
-  let providerCacheMeta = { at: 0, hadProviders: false, degraded: false, missSignature: null }
+  let providerCacheMeta = { at: 0, hadProviders: false, degraded: false, missSignature: null, customSkip: null }
   // /summary 与 /usage 共用的最小探测间隔：超过后触发一轮探测（不再阻塞响应）
   const PROBE_MIN_INTERVAL_MS = 5000
   // 面板一次打开会并发多个 range 请求：同 range 5s 内复用结果，避免重复全量聚合
@@ -247,7 +247,7 @@ export function apply(ctx) {
   const cacheData = () => [...providerCache.values()].map((entry) => entry.data).filter((item) => item !== null && item !== undefined)
   const clearProviderCache = () => {
     providerCache.clear()
-    providerCacheMeta = { at: 0, hadProviders: false, degraded: false, missSignature: null }
+    providerCacheMeta = { at: 0, hadProviders: false, degraded: false, missSignature: null, customSkip: null }
     // 快照失效时用量缓存同步失效（provider 形态/币种可能变化）
     usageCache.clear()
   }
@@ -465,6 +465,14 @@ export function apply(ctx) {
           })
         }
         logAdapterEvents(logger, data)
+        for (const probe of data.customProbes ?? []) {
+          logger.info('adapter.balance', 'probe', probe)
+        }
+        const customSkip = data.customSkip ?? null
+        if (customSkip !== providerCacheMeta.customSkip) {
+          providerCacheMeta = { ...providerCacheMeta, customSkip }
+          if (customSkip !== null) logger.info('adapter.balance', 'skip', { reason: customSkip })
+        }
         // 缺凭据是稳定状态，并入下方「清单变化才记」的去重口径，避免每轮探测刷屏；其余失败照常每次记录
         const failures = data.failures ?? []
         const isMissingCredential = (item) => item.error?.kind === 'missing-credential'

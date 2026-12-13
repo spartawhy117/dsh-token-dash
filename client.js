@@ -1636,7 +1636,7 @@ window.__ModuleLoader__.load({
       if (show === false) return null
       const balance = provider.balance
       if (balance === undefined || balance === null) return '—'
-      if (balance.status === 'ok') return Number.isFinite(balance.amount) ? fmtMoney(balance.amount, provider.currency) : tr('查询失败')
+      if (balance.status === 'ok') return Number.isFinite(balance.amount) ? fmtMoney(balance.amount, balance.currency ?? provider.currency) : tr('查询失败')
       if (balance.status === 'unconfigured' || balance.status === 'unsupported') return '—'
       return tr('查询失败')
     }

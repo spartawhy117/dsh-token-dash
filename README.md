@@ -66,6 +66,7 @@
 | MiniMax | `MINIMAX_CN_API_KEY`（国内）/ `MINIMAX_API_KEY`（国际） | 订阅：5h + 周窗口，自动识别国内/国际站；`sk-api-` 按量 Key 显示余额 |
 | 其它任意 provider | 无需凭据 | API：按模型名计价；未定价可补算 |
 
+- **DSH 自定义 API**：如果已在 Models 页把 provider 配成自定义路由（`llm-pi-ai`），token-dash 会自动尝试 `GET {baseURL}/v1/usage` 读取 Sub2API 余额，不需要再填一遍 URL / Key。只认 USD 余额；非 Sub2API、非 USD 或探测失败都静默不显示，不影响本地用量记账。
 - 在 DSH 凭据设置里按上表名称保存 Key；插件只读宿主 `credentials`，不读环境变量或登录文件，保存后自动探测，订阅类可在看板底部重新检测。
 - Ollama 用「自定义 OpenAI 兼容供应商」接入，route id 必须填 `ollama`；OpenCode Go 配好 LLM 路由即可复用 `OPENCODE_API_KEY`。
 - 区域（中国 / 海外）用卡顶右上角的两段胶囊切换，写在本地设置里、重启保持：GLM / Kimi / Qwen 由 Key 名给出默认区（`ZAI_CODING_CN_API_KEY` → 中国、`ZAI_API_KEY` → 海外、`DASHSCOPE_INTL_API_KEY` → 海外），点另一段即可切换、切错只是币种不对或查询失败；MiniMax 例外，只填 Key 就自动识别，单 Key 时另一段置灰。

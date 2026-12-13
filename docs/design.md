@@ -295,6 +295,8 @@ readProviders(ctx, prefs, cache)
 
 **接入顺序**：① 先定形态（纯额度 / 纯按量 / 混合）；② 只做额度→只动 `PROVIDER_SOURCES`，只做计价→只动计价链；③ 两者都要 → 拆两个 feature。
 
+**自定义 API 余额源（例外）**：DSH 的 `llm-pi-ai` 自定义路由由适配器从宿主 `settings` 读取 `baseURL` / `apiKeyEnv`，经 `credentials` 取 Key，探测 Sub2API `GET /v1/usage`，只回填 `ProviderSnapshot.balance`；官方 9 家仍走原固定源。只认 USD 余额，非 Sub2API / 非 USD / 失效都静默降级；不读 profile 文件、不接 `/v1/usage/records`。
+
 ## 路由与鉴权
 
 | 项 | 规则 |

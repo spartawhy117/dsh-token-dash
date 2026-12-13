@@ -286,8 +286,18 @@ try {
   const { base, token } = await server.ready
   console.log(`[e2e] web ${base}`)
 
+  // DSH 0.3 起，/token-dash/api 需要登录 Peer；先用 launch token 换 API Cookie。
+  const connect = await fetch(`${base}/connect?token=${encodeURIComponent(token)}`, { redirect: 'manual' })
+  assert.equal(connect.status, 302)
+  const cookie = (connect.headers.get('set-cookie') ?? '').split(';')[0]
+  assert.notEqual(cookie, '')
+  const apiFetch = (path, init = {}) => fetch(`${base}${path}`, {
+    ...init,
+    headers: { cookie, ...(init.headers ?? {}) },
+  })
+
   // L2: real /usage contract with empty state.
-  const usageResponse = await fetch(`${base}/token-dash/api/usage?range=7d`)
+  const usageResponse = await apiFetch('/token-dash/api/usage?range=7d')
   assert.equal(usageResponse.status, 200)
   const usageData = (await usageResponse.json()).data
   assert.equal(usageData.range, '7d')
@@ -301,11 +311,11 @@ try {
   for (const point of usageData.series) {
     for (const key of ['dayKey', 'cost', 'requests', 'tokens', 'hitRate']) assert.ok(key in point, `series point missing ${key}`)
   }
-  assert.equal((await fetch(`${base}/token-dash/api/usage?range=bad`)).status, 400)
+  assert.equal((await apiFetch('/token-dash/api/usage?range=bad')).status, 400)
 
   // L2: 更新检测走真实 npm registry。当前版本被压到 2.1.0，registry 最新版更高 → 必须判定为可更新。
   const readUpdate = async (refresh = true) =>
-    (await (await fetch(`${base}/token-dash/api/update${refresh ? '?refresh=1' : ''}`)).json()).data
+    (await (await apiFetch(`/token-dash/api/update${refresh ? '?refresh=1' : ''}`)).json()).data
   const updateFirst = await readUpdate()
   assert.ok(updateFirst !== undefined, 'update API must return data (check registry reachability)')
   assert.equal(updateFirst.published, true, 'package is published on npm')
@@ -318,7 +328,7 @@ try {
   assert.deepEqual(updateCached, updateFirst, 'without refresh the host must serve the cached payload')
 
   // L2: 安装接口契约（Issue #9）——只验校验分支，绝不真的触发安装
-  const installBad = await fetch(`${base}/token-dash/api/update/install`, {
+  const installBad = await apiFetch('/token-dash/api/update/install', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ version: '../../evil' }),
   })
@@ -326,21 +336,21 @@ try {
   assert.equal((await installBad.json()).reason, 'invalid-version', 'rejection must carry a readable reason')
 
   // L2: export / import round-trip on the real host API.
-  const exportData = (await (await fetch(`${base}/token-dash/api/export`)).json()).data
+  const exportData = (await (await apiFetch('/token-dash/api/export')).json()).data
   assert.equal(exportData.schema, 1)
   assert.match(exportData.month, /^\d{4}-\d{2}$/)
   assert.ok(exportData.usage.all.total !== undefined)
-  const importOk = await fetch(`${base}/token-dash/api/import`, {
+  const importOk = await apiFetch('/token-dash/api/import', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(exportData),
   })
   assert.equal(importOk.status, 200)
-  const importBad = await fetch(`${base}/token-dash/api/import`, {
+  const importBad = await apiFetch('/token-dash/api/import', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ schema: 99 }),
   })
   assert.equal(importBad.status, 400)
 
   // Seed prefs used by P3（含两个“仅认文件”的计价键）。
-  const prefsResponse = await fetch(`${base}/token-dash/api/prefs`, {
+  const prefsResponse = await apiFetch('/token-dash/api/prefs', {
     method: 'PUT', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       budgets: { 'deepseek-official': { amount: 100, currency: 'CNY' }, openrouter: { amount: 50, currency: 'USD' } },
@@ -350,19 +360,19 @@ try {
     }),
   })
   assert.equal(prefsResponse.status, 200)
-  const prefsEcho = (await (await fetch(`${base}/token-dash/api/prefs`)).json()).data
+  const prefsEcho = (await (await apiFetch('/token-dash/api/prefs')).json()).data
   assert.deepEqual(prefsEcho.providerCurrency, { 'my-relay': 'USD' })
   assert.deepEqual(Object.keys(prefsEcho.priceOverrides), ['my-relay:my-private-model'])
   assert.equal(prefsEcho.priceOverrides['my-relay:my-private-model'].input, 2)
 
   // L2: pricing contracts on the real host routes.
-  assert.equal((await fetch(`${base}/token-dash/api/pricing/reprice?scope=2026-1`, { method: 'POST' })).status, 400)
-  const repriceBody = await (await fetch(`${base}/token-dash/api/pricing/reprice?scope=all`, { method: 'POST' })).json()
+  assert.equal((await apiFetch('/token-dash/api/pricing/reprice?scope=2026-1', { method: 'POST' })).status, 400)
+  const repriceBody = await (await apiFetch('/token-dash/api/pricing/reprice?scope=all', { method: 'POST' })).json()
   assert.equal(repriceBody.ok, true)
   assert.equal(repriceBody.data.scope, 'all')
   assert.equal(typeof repriceBody.data.rows, 'number')
   assert.equal(typeof repriceBody.data.skipped, 'object')
-  const realSummary = (await (await fetch(`${base}/token-dash/api/summary`)).json()).data
+  const realSummary = (await (await apiFetch('/token-dash/api/summary')).json()).data
   assert.ok(Array.isArray(realSummary.cost.unpriced), 'summary.cost.unpriced must be an array')
   for (const provider of realSummary.providers) {
     assert.ok(['prefs', 'snapshot', 'community'].includes(provider.currencySource), `currencySource=${provider.currencySource}`)
@@ -428,7 +438,18 @@ try {
 
   const pill = page.locator('[data-testid=token-dash-pill]')
   assert.equal(await pill.count(), 0, 'blank session should not show P1')
-  assert.match(await page.locator('body').innerText(), /标准模式/)
+  await page.waitForTimeout(2000)
+  let bodyText = await page.locator('body').innerText()
+  if (!bodyText.includes('E2E')) {
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.waitForTimeout(2000)
+    bodyText = await page.locator('body').innerText()
+  }
+  assert.match(bodyText, /E2E|标准模式/)
+  // DSH 0.3 起先进入工作区选择页；先展开 E2E 工作区，再点会话。
+  const workspace = page.getByText('E2E', { exact: true }).first()
+  if (await workspace.count() > 0) await workspace.click({ force: true }).catch(() => {})
+  await page.waitForTimeout(1200)
   // 0.2.2 的侧栏条目只监听真实指针事件：evaluate(node.click) 不会触发 React 的 onPointerDown，P1 就不会挂载。
   const fixtureTitle = (await page.getByText('E2E Fixture', { exact: true }).count()) > 0 ? 'E2E Fixture' : '未命名'
   await page.evaluate((title) => {
@@ -461,7 +482,7 @@ try {
   assert.equal(await pill.locator('[data-testid=token-dash-pill-ring-budget] svg').count(), 1)
   await page.waitForTimeout(4300)
   // client 上报通道必须接收 update 模块（曾因模块白名单只允许 slot 被 400 拒绝）
-  const logProbe = await fetch(`${base}/token-dash/api/log`, {
+  const logProbe = await apiFetch('/token-dash/api/log', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ module: 'update', event: 'probe', meta: { from: 'e2e' } }),
   })
@@ -731,11 +752,11 @@ try {
   await board.getByTestId('token-dash-region-minimax-global').click()
   await page.waitForTimeout(250)
   assert.equal(await board.getByTestId('token-dash-region-minimax-global').getAttribute('aria-pressed'), 'true')
-  const regionPrefsGlobal = (await (await fetch(`${base}/token-dash/api/prefs`)).json()).data
+  const regionPrefsGlobal = (await (await apiFetch('/token-dash/api/prefs')).json()).data
   assert.deepEqual(regionPrefsGlobal.providerRegion, { minimax: 'global' })
   await board.getByTestId('token-dash-region-minimax-cn').click()
   await page.waitForTimeout(250)
-  const regionPrefs = (await (await fetch(`${base}/token-dash/api/prefs`)).json()).data
+  const regionPrefs = (await (await apiFetch('/token-dash/api/prefs')).json()).data
   assert.deepEqual(regionPrefs.providerRegion, { minimax: 'cn' })
   // 按量卡同样有胶囊：Qwen（有 regions）可切，DeepSeek（无 regions）不渲染
   assert.match(await board.getByTestId('token-dash-region-qwen').innerText(), /中国[\s\S]*海外/)
@@ -747,7 +768,7 @@ try {
   await board.getByTestId('token-dash-region-qwen-global').click()
   await page.waitForTimeout(250)
   assert.equal(await board.getByTestId('token-dash-region-qwen-global').getAttribute('aria-pressed'), 'true')
-  const regionPrefs2 = (await (await fetch(`${base}/token-dash/api/prefs`)).json()).data
+  const regionPrefs2 = (await (await apiFetch('/token-dash/api/prefs')).json()).data
   assert.deepEqual(regionPrefs2.providerRegion, { minimax: 'cn', qwen: 'global' })
   // Issue #2：卡头不再重复「[ 订阅 ]」/「[ API 用量 ]」
   assert.equal((await board.getByTestId('token-dash-quota-row-zhipu').innerText()).includes('[ 订阅 ]'), false, 'subscription card head must not repeat [ 订阅 ]')
@@ -1173,7 +1194,7 @@ try {
   await pressInInput(budgetInput, 'Enter')
   await page.waitForTimeout(500)
   assert.equal(await budgetInput.inputValue(), '')
-  const clearedPrefs = (await (await fetch(`${base}/token-dash/api/prefs`)).json()).data
+  const clearedPrefs = (await (await apiFetch('/token-dash/api/prefs')).json()).data
   assert.equal(clearedPrefs.budgets['deepseek-official'].amount, 0)
 
   // Update control：真实 registry 下 2.1.0 会看到比它更高的最新版。

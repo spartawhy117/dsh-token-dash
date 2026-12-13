@@ -793,3 +793,174 @@ test('未声明 regions 的 provider 不产出 region / regions / regionSource',
     assert.equal('regionSource' in deepseek, false)
   } finally { restore() }
 })
+
+function customCtx({ id = 'acme-gateway', profile = {}, key = 'sk-test', settings = true, llm = true } = {}) {
+  const resolvedProfile = {
+    displayName: 'Acme Gateway',
+    baseURL: 'https://relay.example.com/v1',
+    apiKeyEnv: 'ACME_API_KEY',
+    ...profile,
+  }
+  const ref = resolvedProfile.apiKeyEnv ?? `${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`
+  return {
+    get(name) {
+      if (name === 'credentials') {
+        return { resolve: async (refName) => (refName === ref && key !== null ? { value: key } : undefined) }
+      }
+      if (name === 'settings' && settings) {
+        return { describe: () => [{ ns: 'llm-pi-ai', value: { providers: { [id]: resolvedProfile } } }] }
+      }
+      if (name === 'llm' && llm) {
+        return { listProviders: () => [{ id, name: resolvedProfile.displayName ?? id }] }
+      }
+      return undefined
+    },
+  }
+}
+
+function customResponse(body, status = 200, headers = {}) {
+  const text = typeof body === 'string' ? body : JSON.stringify(body)
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => headers[String(name).toLowerCase()] ?? null },
+    text: async () => text,
+  }
+}
+
+test('自定义 provider：读取 Sub2API 余额、挂 API 快照并按 60s 缓存', async () => {
+  const calls = []
+  const ctx = customCtx()
+  const cache = new Map()
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), headers: init?.headers ?? {} })
+    return customResponse({
+      mode: 'quota_limited',
+      unit: 'USD',
+      quota: { limit: 10, used: 3.43, remaining: 6.57, unit: 'USD' },
+      remaining: 6.57,
+    })
+  })
+  try {
+    const first = await readProviders(ctx, {}, cache)
+    const acme = first.find((item) => item.id === 'acme-gateway')
+    assert.equal(acme.name, 'Acme Gateway')
+    assert.equal(acme.kind, 'api')
+    assert.equal(acme.mode, 'api')
+    assert.equal(acme.currency, 'CNY')
+    assert.equal(acme.balance.amount, 6.57)
+    assert.equal(acme.balance.currency, 'USD')
+    assert.equal(acme.status, 'ok')
+    assert.deepEqual(acme.windows, [])
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, 'https://relay.example.com/v1/usage')
+    assert.equal(calls[0].headers.authorization, 'Bearer sk-test')
+    assert.ok(cache.get('custom:acme-gateway'))
+
+    await readProviders(ctx, {}, cache)
+    assert.equal(calls.length, 1)
+  } finally {
+    restore()
+  }
+})
+
+test('自定义 provider：remaining=-1 视为失效并清空旧值', async () => {
+  let calls = 0
+  const ctx = customCtx()
+  const cache = new Map()
+  const restore = mockFetch(async () => {
+    calls += 1
+    if (calls === 1) return customResponse({ mode: 'unrestricted', unit: 'USD', balance: 6.57, remaining: 6.57 })
+    return customResponse({ mode: 'unrestricted', unit: 'USD', remaining: -1 })
+  })
+  try {
+    const first = await readProviders(ctx, {}, cache)
+    assert.equal(first.find((item) => item.id === 'acme-gateway').balance.amount, 6.57)
+    cache.set('custom:acme-gateway', { ...cache.get('custom:acme-gateway'), until: 0 })
+    const second = await readProviders(ctx, {}, cache)
+    assert.equal(second.find((item) => item.id === 'acme-gateway'), undefined)
+    assert.equal(cache.get('custom:acme-gateway').data, null)
+  } finally {
+    restore()
+  }
+})
+
+test('自定义 provider：404 负缓存，不产生余额卡', async () => {
+  const ctx = customCtx()
+  const cache = new Map()
+  const restore = mockFetch(async () => customResponse({ error: 'not found' }, 404))
+  try {
+    const providers = await readProviders(ctx, {}, cache)
+    assert.equal(providers.find((item) => item.id === 'acme-gateway'), undefined)
+    const entry = cache.get('custom:acme-gateway')
+    assert.equal(entry.data, null)
+    assert.ok(entry.until - Date.now() > 23 * 60 * 60 * 1000)
+  } finally {
+    restore()
+  }
+})
+
+test('自定义 provider：官方 id 不探测', async () => {
+  let calls = 0
+  const ctx = customCtx({ id: 'openrouter' })
+  const restore = mockFetch(async () => {
+    calls += 1
+    return customResponse({ mode: 'unrestricted', unit: 'USD', balance: 1 })
+  })
+  try {
+    await readProviders(ctx, {}, new Map())
+    assert.equal(calls, 0)
+  } finally {
+    restore()
+  }
+})
+
+test('自定义 provider：无 settings 服务时静默降级', async () => {
+  const providers = await readProviders(customCtx({ settings: false }), {}, new Map())
+  assert.equal(providers.customSkip, 'no-settings')
+  assert.equal(providers.find((item) => item.id === 'acme-gateway'), undefined)
+})
+
+test('自定义 provider：401 清空旧值并负缓存', async () => {
+  let calls = 0
+  const ctx = customCtx()
+  const cache = new Map()
+  const restore = mockFetch(async () => {
+    calls += 1
+    if (calls === 1) return customResponse({ mode: 'unrestricted', unit: 'USD', balance: 6.57 })
+    return customResponse({ error: 'bad key' }, 401)
+  })
+  try {
+    await readProviders(ctx, {}, cache)
+    cache.set('custom:acme-gateway', { ...cache.get('custom:acme-gateway'), until: 0 })
+    const providers = await readProviders(ctx, {}, cache)
+    assert.equal(providers.find((item) => item.id === 'acme-gateway'), undefined)
+    assert.equal(cache.get('custom:acme-gateway').data, null)
+    assert.ok(cache.get('custom:acme-gateway').until - Date.now() > 50 * 60 * 1000)
+  } finally {
+    restore()
+  }
+})
+
+test('自定义 provider：429 保留旧值并标 stale / rateLimited', async () => {
+  let calls = 0
+  const ctx = customCtx()
+  const cache = new Map()
+  const restore = mockFetch(async () => {
+    calls += 1
+    if (calls === 1) return customResponse({ mode: 'unrestricted', unit: 'USD', balance: 6.57 })
+    return customResponse({ error: 'too many' }, 429, { 'retry-after': '30' })
+  })
+  try {
+    await readProviders(ctx, {}, cache)
+    cache.set('custom:acme-gateway', { ...cache.get('custom:acme-gateway'), until: 0 })
+    const providers = await readProviders(ctx, {}, cache)
+    const acme = providers.find((item) => item.id === 'acme-gateway')
+    assert.equal(acme.balance.amount, 6.57)
+    assert.equal(acme.stale, true)
+    assert.equal(acme.rateLimited, true)
+    assert.ok(cache.get('custom:acme-gateway').until - Date.now() > 20_000)
+  } finally {
+    restore()
+  }
+})
