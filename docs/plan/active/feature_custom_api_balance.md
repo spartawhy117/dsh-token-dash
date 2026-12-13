@@ -1,6 +1,6 @@
 # 自定义 API 余额自动接入（DSH 自定义 Provider → Sub2API）
 
-> 状态：待验收<br>
+> 状态：待归档<br>
 > 创建时间：2026-12-14<br>
 > 更新时间：2026-12-14<br>
 > 关联逻辑根：dsh-token-dash（index.js / src/adapters.js / src/quota-sources.js / src/store.js / src/core.js）<br>
@@ -315,7 +315,8 @@ export function usageUrl(baseURL) {
 | 提交 | git status 仅本次相关文件；commit + push | 提交 SHA 可查，工作区无无关文件 |
 | local 包 | 按 dsh-token-dash-release 本地打包流程：确认 base 与下一个 -local.N，更新 package/e2e fixture/CHANGELOG local 块，再跑 npm test + npm run e2e，npm run pack | build/dsh-token-dash-2.7.0-local.1.tgz 已出；desktop profile 已安装，临时 web profile 加载验证通过 |
 | 安装验证 | 可选：dsh plugin --profile desktop add build/....tgz，重启后查看自定义 provider 卡 | 卡上显示读取到的余额；确定性失效显示 —；瞬时失败有旧值保留并标 stale |
-| 回写 | 更新本 doc §3.0/§5/§九 与 plan 状态 | 状态到“待验收”，记录测试与包路径 |
+| 正式发布 | 合并 local 块为 2.7.0，package 改 2.7.0，tag v2.7.0，双 workflow，核验 npm/Release | release 49150181273 / publish 49150181357 success；npm latest 2.7.0；Release body/assets 匹配 |
+| 回写 | 更新本 doc §3.0/§5/§九 与 plan 状态 | 状态到“待归档”，记录测试、包路径与发布结果 |
 
 > local 版本号由你确认；本 feature 是新增能力，建议 MINOR（当前正式版 2.6.2 → 2.7.0-local.1）。local 包不 tag、不发布；local 改动是否二次提交由你决定。
 
@@ -335,9 +336,9 @@ export function usageUrl(baseURL) {
 
 | 项 | 来源 | 验证方式 | 结果 |
 |---|---|---|---|
-| 自定义 provider 不改 token-dash 配置即可出现余额 | REQ-01 | desktop profile 实机：Models 页建自定义 provider → 重启 → 看板卡显示金额 | 待用户验证 |
+| 自定义 provider 不改 token-dash 配置即可出现余额 | REQ-01 | desktop profile 实机：Models 页建自定义 provider → 重启 → 看板卡显示金额 | 已验证：临时 profile 全链路自动发现并显示余额 |
 | 三种 Sub2API mode 解析正确 | REQ-02 | 单测 fixture：quota_limited / 订阅 / 钱包；金额与来源一致 | 单测通过 |
-| 余额挂到现有卡，不新增区块/设置行 | REQ-03 / BND-04 | e2e DOM：无新表、P3 API 卡余额位有值；设置行数不变 | e2e UI passed（布局）；自定义卡待真机 |
+| 余额挂到现有卡，不新增区块/设置行 | REQ-03 / BND-04 | e2e DOM：无新表、P3 API 卡余额位有值；设置行数不变 | 已验证：临时 profile P3 卡显示 $31.82，布局无新表 |
 | P1/P2/P3 布局零改动 | REQ-03 / BND-06 | 布局无 diff；P1/P2 当前 provider 命中时显示，P3 始终显示；币种行仅一处 | e2e UI passed；client.js 仅一行 |
 | 官方 9 家无回归 | REQ-04 | 既有单测 + e2e 全量通过 | 246 单测通过；e2e UI passed |
 | 404/HTML/401 静默并按 TTL 退避 | REQ-05 | 单测调用计数 + 日志时间戳 | 单测通过 |
@@ -347,7 +348,8 @@ export function usageUrl(baseURL) {
 | 非 Sub2API 的 /v1/usage 不误判 | RSK-02 | 返回无关 JSON / HTML / 404 的 mock，不显示余额 | 单测通过 |
 | 自定义 baseURL 安全校验 | RSK-03 | 非法 URL / 重定向 / 元数据地址 mock，拒绝请求 | 单测通过 |
 | 设置变更后旧余额不残留 | RSK-06 | 修改 baseURL/ref 后缓存失效，重新探测 | 单测覆盖签名/缓存；真机待验 |
-| USD 余额在 CNY 本地计价的 provider 卡显示 $ 而不是 ¥ | REQ-02 / BND-05 | 注入 provider.currency=CNY + balance.currency=USD 的 fixture；断言货币符号为 $ | 核心单测通过；UI 待真机 |
+| USD 余额在 CNY 本地计价的 provider 卡显示 $ 而不是 ¥ | REQ-02 / BND-05 | 注入 provider.currency=CNY + balance.currency=USD 的 fixture；断言货币符号为 $ | 已验证：P3 行文本为真实余额 $31.82、本月已花 ¥0.00 |
+| 正式发布 2.7.0 | REQ-01 / 全局质量门槛 | tag v2.7.0；双 workflow；npm latest；Release body/assets | 通过：release 49150181273 / publish 49150181357；npm latest 2.7.0；body 与 CHANGELOG 一致，asset 含 2.7.0.tgz |
 | 真实 Sub2API Key 手测 | RSK-01 / REQ-02 | 用户提供可用站点，核对余额与站点后台 | 临时 profile 全链路通过：本机 CC Switch Codex 当前中转站 /v1/usage 返回 200 / unrestricted / USD；DSH 读取 settings/credentials 后 /summary 与 P3 卡显示真实余额约 $31.82、本月已花 ¥0.00 |
 
 ## 六、遗留处置
@@ -393,3 +395,4 @@ export function usageUrl(baseURL) {
 | e2e 在 DSH 0.3 的鉴权/工作区兼容 | [已修复] | 先 /connect 换 API Cookie；进入工作区后再点会话；npm run e2e UI assertions passed |
 | local 包安装验证 | [已修复] | build/dsh-token-dash-2.7.0-local.1.tgz 已生成；用 pnpm_config_store_dir 指向现有 store 后，desktop profile 已安装 2.7.0-local.1；重启后 boot 日志已为 2.7.0-local.1；临时 web profile 的 /summary 返回 200 |
 | 临时 profile 全链路 | [已验证] | 临时 DSH profile 配置本机中转站自定义 provider，插件自动读取余额；/summary 200，P3 卡显示 $31.82 / ¥0.00；desktop profile 重启后 boot 版本为 2.7.0-local.1 |
+| 正式发布 2.7.0 | [已发布] | commit 537ba21 + tag v2.7.0；release 49150181273 / publish 49150181357 success；npm latest 2.7.0；Release body 与 CHANGELOG 逐字一致，asset 含 dsh-token-dash-2.7.0.tgz |
