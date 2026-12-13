@@ -348,7 +348,7 @@ export function usageUrl(baseURL) {
 | 自定义 baseURL 安全校验 | RSK-03 | 非法 URL / 重定向 / 元数据地址 mock，拒绝请求 | 单测通过 |
 | 设置变更后旧余额不残留 | RSK-06 | 修改 baseURL/ref 后缓存失效，重新探测 | 单测覆盖签名/缓存；真机待验 |
 | USD 余额在 CNY 本地计价的 provider 卡显示 $ 而不是 ¥ | REQ-02 / BND-05 | 注入 provider.currency=CNY + balance.currency=USD 的 fixture；断言货币符号为 $ | 核心单测通过；UI 待真机 |
-| 真实 Sub2API Key 手测 | RSK-01 / REQ-02 | 用户提供可用站点，核对余额与站点后台 | 待用户验证 |
+| 真实 Sub2API Key 手测 | RSK-01 / REQ-02 | 用户提供可用站点，核对余额与站点后台 | 后端模拟通过：本机 CC Switch Codex 当前中转站 /v1/usage 返回 200 / unrestricted / USD；用真实 baseURL+key 驱动 readCustomBalances 得到 balance≈32.41 USD；DSH 全链路待配置 |
 
 ## 六、遗留处置
 
@@ -387,7 +387,7 @@ export function usageUrl(baseURL) {
 | Issue | 状态 | 现象 / 结论 |
 |---|---|---|
 | settings 服务读取 | [部分验证] | e2e 日志无 adapter.balance skip，说明 ctx.get('settings') / llm 可用；真实自定义 provider 尚未配置 |
-| 真实 Sub2API 余额 | [待用户验证] | 需用户提供站点与 Key，核对卡片金额与站点后台 |
+| 真实 Sub2API 余额 | [部分验证] | 后端模拟通过：读取本机 CC Switch Codex 当前中转站，/v1/usage 返回 200、mode=unrestricted、unit=USD；真实 baseURL+key 驱动 readCustomBalances 得到 balance≈32.41 USD、kind/mode=api。DSH 配置与 UI 全链路仍待验证 |
 | P1/P2/P3 布局零改动 | [已验证] | npm run e2e：UI assertions passed；P3 卡、P1/P2 取数与布局无回归 |
 | 余额币种显示 | [单测通过] | 核心单测：provider.currency=CNY + balance.currency=USD 时本地用量保留；client.js 仅 balanceText 一行 |
 | e2e 在 DSH 0.3 的鉴权/工作区兼容 | [已修复] | 先 /connect 换 API Cookie；进入工作区后再点会话；npm run e2e UI assertions passed |
