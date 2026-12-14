@@ -10,13 +10,13 @@ This file records the **new features** and **changes** of each release in Chines
 
 #### 修改
 
-- 修复独立注册的第三方 Provider 不显示 Sub2API 余额的问题。即使设置表单省略了 Provider ID，插件也能识别该路由。同名配置只查询 DSH 当前生效的地址。
+- 通过 `llm-pi-ai` 的 `providers` 字典或 `llm-pi-ai/provider` 独立配置的第三方 API，均支持显示 Sub2API 余额。
 
 ### English
 
 #### Changed
 
-- Fixed missing Sub2API balances for individually registered providers, including when the settings form omits the provider ID. If multiple configurations share an ID, the plugin queries only the endpoint selected by DSH.
+- Sub2API balances are now shown for third-party APIs configured through the `llm-pi-ai` `providers` dictionary or a standalone `llm-pi-ai/provider` entry.
 
 ## [2.7.0] - 2026-12-14
 
