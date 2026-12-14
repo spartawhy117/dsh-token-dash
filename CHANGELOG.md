@@ -4,6 +4,20 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.7.1] - 2026-12-15
+
+### 中文
+
+#### 修改
+
+- 修复独立注册的第三方 Provider 不显示 Sub2API 余额的问题。即使设置表单省略了 Provider ID，插件也能识别该路由。同名配置只查询 DSH 当前生效的地址。
+
+### English
+
+#### Changed
+
+- Fixed missing Sub2API balances for individually registered providers, including when the settings form omits the provider ID. If multiple configurations share an ID, the plugin queries only the endpoint selected by DSH.
+
 ## [2.7.0] - 2026-12-14
 
 ### 中文

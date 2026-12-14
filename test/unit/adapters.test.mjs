@@ -828,6 +828,37 @@ function customResponse(body, status = 200, headers = {}) {
   }
 }
 
+test('自定义 provider：独立行覆盖字典，仅请求宿主选中的活跃地址', async () => {
+  const provider = 'acme-gateway'
+  const base = customCtx()
+  const row = { baseURL: 'https://active.example.com/v1', apiKeyEnv: 'ACME_API_KEY' }
+  const dict = base.get('settings').describe()[0]
+  const directory = [{ provider, settingsNs: 'route', settingsPath: [] },
+    { provider: 'idle', settingsNs: 'other', settingsPath: [] }]
+  const ctx = { get(name) {
+    if (name === 'settings') return { describe: () => [dict, { ns: 'route', value: row },
+      { ns: 'other', value: { ...row, provider: 'idle' } }] }
+    if (name === 'llm') return { ...base.get(name), listConfigurableProviders: () => directory }
+    return base.get(name)
+  } }
+  const calls = []
+  const restore = mockFetch(async url => {
+    calls.push(String(url))
+    return customResponse({ mode: 'unrestricted', balance: 7.25 })
+  })
+  try {
+    const items = await readProviders(ctx, {}, new Map())
+    assert.equal(items.find(item => item.id === provider)?.balance?.amount, 7.25)
+    assert.deepEqual(calls, ['https://active.example.com/v1/usage'])
+    row.provider = 'mismatch'
+    await readProviders(ctx, {}, new Map())
+    assert.equal(calls.length, 1)
+    directory[0] = { provider, settingsNs: dict.ns, settingsPath: ['providers', provider] }
+    await readProviders(ctx, {}, new Map())
+    assert.equal(calls[1], 'https://relay.example.com/v1/usage')
+  } finally { restore() }
+})
+
 test('自定义 provider：读取 Sub2API 余额、挂 API 快照并按 60s 缓存', async () => {
   const calls = []
   const ctx = customCtx()

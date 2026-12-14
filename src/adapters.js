@@ -758,6 +758,26 @@ function readCustomProfiles(ctx) {
   if (settings === undefined || typeof settings.describe !== 'function') return { ok: false, reason: 'no-settings' }
   try {
     const descriptors = settings.describe({ redactSecrets: true })
+    const llm = ctx.get?.('llm')
+    if (Array.isArray(descriptors) && typeof llm?.listConfigurableProviders === 'function') {
+      // The host resolves overrides. Never mix a shadowed URL with the active credential reference.
+      const directory = llm.listConfigurableProviders()
+      if (!Array.isArray(directory)) return { ok: false, reason: 'settings-error' }
+      const sections = new Map(descriptors.map(item => [item.ns, item.value]))
+      const providers = Object.create(null)
+      for (const { provider, settingsNs, settingsPath } of directory) {
+        if (typeof provider !== 'string' || !settingsNs || !Array.isArray(settingsPath)) continue
+        const section = sections.get(settingsNs)
+        // Fixed fields such as provider are omitted by the volatile settings form.
+        if (!section) continue
+        if (settingsPath.length === 0 && (section.provider === undefined || section.provider === provider)) {
+          providers[provider] = section
+        } else if (settingsPath.length === 2 && settingsPath[0] === 'providers' && settingsPath[1] === provider) {
+          providers[provider] = section?.providers?.[provider]
+        }
+      }
+      return { ok: true, providers }
+    }
     const descriptor = Array.isArray(descriptors) ? descriptors.find((item) => item?.ns === 'llm-pi-ai') : undefined
     const providers = descriptor?.value?.providers
     if (providers === null || typeof providers !== 'object' || Array.isArray(providers)) return { ok: false, reason: 'no-profile' }

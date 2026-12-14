@@ -1,8 +1,9 @@
 # 自定义 API 余额自动接入（DSH 自定义 Provider → Sub2API）
 
-> 状态：待归档<br>
+> 状态：实施中<br>
 > 创建时间：2026-12-14<br>
-> 更新时间：2026-12-14<br>
+> 更新时间：2026-12-15<br>
+> 重开原因：桌面端当前第三方路由未显示余额，见 §九 Issue #1。保留 2.7.0 发布与原验收记录。<br>
 > 关联逻辑根：dsh-token-dash（index.js / src/adapters.js / src/quota-sources.js / src/store.js / src/core.js）<br>
 > 排查日志前缀：[TD:adapter]<br>
 > 关联资料：[design.md](../../design.md)（§第三方接入与扩展边界）、[feature_third_party_provider_pricing.md](../archived/feature_third_party_provider_pricing.md)（BND-12 不读 baseURL）、[feature_ollama_subscription.md](../archived/feature_ollama_subscription.md)（余额快照形态）
@@ -207,6 +208,8 @@ flowchart TD
 
 ### 3.0 开发改动总览（已实施）
 
+2026-12-15 · Issue #1 已按宿主目录定位生效行，补充独立注册回归用例。最终安装 `build/dsh-token-dash-2.7.1-local.2.tgz`，已核对 26 个包内文件。
+
 | ID | 类型 | 文件 | 开发改动说明 |
 |---|---|---|---|
 | CHG-01 | 新增 | src/custom-balance.js | usageUrl / parseSub2ApiBalance / isSub2ApiShape / deriveKeyRef 纯函数 |
@@ -334,6 +337,8 @@ export function usageUrl(baseURL) {
 
 ## 五、验收要点
 
+Issue #1 · 单测 246 通过、1 跳过、0 失败。E2E UI 通过，未启用自动真实采样。另行复核桌面端非缓存探测成功，余额已显示。
+
 | 项 | 来源 | 验证方式 | 结果 |
 |---|---|---|---|
 | 自定义 provider 不改 token-dash 配置即可出现余额 | REQ-01 | desktop profile 实机：Models 页建自定义 provider → 重启 → 看板卡显示金额 | 已验证：临时 profile 全链路自动发现并显示余额 |
@@ -396,3 +401,24 @@ export function usageUrl(baseURL) {
 | local 包安装验证 | [已修复] | build/dsh-token-dash-2.7.0-local.1.tgz 已生成；用 pnpm_config_store_dir 指向现有 store 后，desktop profile 已安装 2.7.0-local.1；重启后 boot 日志已为 2.7.0-local.1；临时 web profile 的 /summary 返回 200 |
 | 临时 profile 全链路 | [已验证] | 临时 DSH profile 配置本机中转站自定义 provider，插件自动读取余额；/summary 200，P3 卡显示 $31.82 / ¥0.00；desktop profile 重启后 boot 版本为 2.7.0-local.1 |
 | 正式发布 2.7.0 | [已发布] | commit 537ba21 + tag v2.7.0；release 49150181273 / publish 49150181357 success；npm latest 2.7.0；Release body 与 CHANGELOG 逐字一致，asset 含 dsh-token-dash-2.7.0.tgz |
+
+### Issue #1 [已修复] 独立注册的第三方 Provider 未显示余额（2026-12-15）
+
+- 现象：桌面端已识别当前 Provider，余额显示开关已开启，但该 Provider 没有余额探测记录。同期 404 属于另一条路由。
+- 原因：`src/adapters.js` 的 `readCustomProfiles` 只读 `llm-pi-ai` 的 `value.providers`。`discoverCustomRoutes` 从这个字典枚举候选，活跃列表只负责过滤。独立 `/provider` 配置缺少对应字典项时，流程在请求前就跳过该路由。
+- 影响范围为独立注册的自定义路由。此前临时 profile 的成功记录未覆盖这种注册方式。
+- 期望：对宿主允许读取的独立路由按相同规则发现、去重，沿用既有安全边界和余额解析规则。
+- 验收：用合成配置覆盖字典注册、独立注册、同 ID 双注册及非活跃路由。活跃路由各探测一次，非活跃路由不发请求。模拟有效 USD 响应后核对摘要和卡片金额，再复核桌面日志。
+
+#### 修复方案与验证边界
+
+- DSH 0.3.0-rc.2 的 `llm.listConfigurableProviders()` 返回生效配置位置。按 `settingsNs` 关联脱敏描述符。独立行以目录 ID 为准，表单含 ID 时校验一致性。字典路径仅接受 `providers/<同一 ID>`。同名覆盖服从宿主。
+- 旧宿主缺少目录方法时沿用字典读取。目录调用异常或生效行缺失时跳过，避免向已被覆盖的地址请求。保留活跃过滤、官方排除、缓存与金额解析。
+- 修改 `src/adapters.js` 与 `test/unit/adapters.test.mjs`。用合成路由验证独立行、同名覆盖、行失配、非活跃、旧版兼容及余额快照。桌面端以重载后的探测和卡片为准。
+
+#### 首包实机复核与调整
+
+- `2.7.1-local.1` 已热加载，桌面首次构建识别当前独立 Provider，但只探测到字典路由。首版测试将固定字段 `provider` 放入了设置表单。
+- 宿主独立行的 `provider` 为固定字段，设置表单投影可能省略它。以目录的 Provider ID 与命名空间为准，表单含 ID 时继续校验冲突，缺失时按目录解析。补充符合表单投影的测试。
+- `2.7.1-local.2` 已重新打包。单测 246 通过、1 跳过，E2E UI 通过，真实采样未启用。
+- 2026-12-15 00:57 桌面安装状态为 `applied`，启动版本 `2.7.1-local.2`。当前独立路由的 `adapter.balance` 返回 `ok=true`、`cached=false`、`mode=unrestricted`，桌面摘要显示美元余额。
