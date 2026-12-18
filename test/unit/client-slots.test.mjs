@@ -12,11 +12,21 @@ test('P1 取当前 provider：投影读 next（= pending ?? lastUsed）', () => 
   assert.ok(source.includes("useProjection('modelSelection')"))
 })
 
-test('P1 切换供应商后立即取数，不只依赖轮询', () => {
-  // active 变化应触发一次即时 load，否则收起态要等满轮询周期才更新。
-  assert.ok(source.includes('}, [active, load])'))
-  // 轮询回调必须读 ref，避免闭包停留在旧 active
-  assert.ok(source.includes('summaryPath(activeRef.current)'))
+test('P1 切换供应商后立即取数（选卡同步只发一次 fetchSummary，不起定时器）', () => {
+  // Issue #1：active 变化只调用一次 store.fetchSummary({ active })，保留「切换供应商立即更新当前卡」；
+  // 它不是刷新拍：不新建定时器、不改周期，store 的唯一 timer 跟随 prefs.refreshMs。
+  assert.ok(source.includes('void storeFetchSummary({ active })'), 'active change syncs the current card once')
+  assert.ok(source.includes('}, [active])'), 'the active-sync effect depends on active only')
+  // store 每拍按模块级 activeProviderRef 拼 /summary?active=，避免闭包停留在旧 active
+  assert.ok(source.includes('summaryPath(activeProviderRef.current)'))
+  assert.ok(source.includes('summaryPath(active)'))
+  // 旧的 usePolling / 共享 summary / 打开即取数都已移除
+  assert.ok(!source.includes('usePolling('), 'no usePolling timer left')
+  assert.ok(!source.includes('useSharedSummary'), 'no shared summary hook left')
+  assert.ok(!source.includes('loadSharedSummary'), 'no shared summary loader left')
+  // 打开 P2 面板 / 保存 prefs 不再触发即时数据请求
+  assert.ok(!source.includes("if (Date.now() - sharedSummary.lastAt < 2000) return"), 'opening the panel no longer refreshes')
+  assert.ok(!source.includes('subscribePrefs('), 'prefs save no longer triggers a data request')
 })
 
 test('P1/P2 选卡以 active 优先、记账口径兜底', () => {
@@ -25,6 +35,22 @@ test('P1/P2 选卡以 active 优先、记账口径兜底', () => {
   assert.equal(hits.length, 2)
   const fallback = source.match(/providers\.find\(\(provider\) => provider\.id === summary\?\.currentProviderId\)/g) ?? []
   assert.equal(fallback.length, 2)
+})
+
+test('P3 看板不再自持 summary / usage / prefs 与自建轮询（Issue #1）', () => {
+  const start = source.indexOf('function BoardPage(')
+  const end = source.indexOf('return {\n      name: PKG,', start)
+  assert.ok(start !== -1 && end > start)
+  const board = source.slice(start, end)
+  assert.ok(board.includes('useVmStore()'), 'P3 subscribes to vmStore')
+  for (const forbidden of ['useState(null)', 'loadSummary', 'loadUsage', 'loadPrefs', 'mergeBudgets', 'setSummary(', 'setPrefs(', 'usePolling(']) {
+    assert.ok(!board.includes(forbidden), `P3 must not own ${forbidden}`)
+  }
+  assert.ok(!board.includes('getJson('), 'P3 does not fetch data on its own')
+  // range 切换只读 store.usage[range]；刷新 / 重试走 store.refreshNow()
+  assert.ok(board.includes('store.usage[range]'))
+  assert.ok(board.includes('storeRefreshNow()'))
+  assert.ok(board.includes('putPrefs({ ...base, ...patch })'), 'P3 prefs save goes through putPrefs (store composes the view)')
 })
 
 test('P1 stays in composer.dock, right aligned, without touching host agentPreset', () => {
@@ -101,12 +127,23 @@ test('用量表头分隔线由跨列行承载（Issue #3）', () => {
   assert.ok(!source.includes("paddingBottom: 6, borderBottom"))
 })
 
-test('P2 失败态重试入口唯一，禁用旧数据（Issue #4）', () => {
+test('P2 失败态重试入口唯一，连续 3 次失败才报错（Issue #1 推翻 Issue #4 失败即清空）', () => {
   assert.ok(source.includes("'data-testid': 'token-dash-retry'"))
-  assert.ok(source.includes('failed: error || usageError'))
+  assert.ok(source.includes('failed: summaryFailed === true'))
   assert.ok(source.includes('retryChip'))
-  // 失败即清空，避免陈旧数据被当成当前值
-  assert.ok(source.includes('setUsageError(true)') && source.includes('setUsage(null)'))
+  // 失败即清空已被推翻：旧快照保留在 store，失败 < 3 次不新增错误提示；>= 3 次由 FailedData 渲染「数据获取失败」+ 重试
+  assert.ok(!source.includes('setUsageError(true)') && !source.includes('setUsage(null)'))
+  assert.ok(source.includes('function FailedData('))
+  assert.ok(source.includes("tr('数据获取失败')"))
+  // P2：summary 失败 → 主区；usage:<range> 失败 → 表格区（testid 经 FailedData 的 testid 属性传入）
+  assert.ok(source.includes("h(FailedData, { testid: 'token-dash-p2-summary-failed'"))
+  assert.ok(source.includes("h(FailedData, { testid: 'token-dash-p2-usage-failed'"))
+  // P3：summary → API 与订阅区；usage:<range> → 四格 / 趋势 / 明细（范围区）
+  assert.ok(source.includes("h(FailedData, { testid: 'token-dash-board-summary-failed'"))
+  assert.ok(source.includes("h(FailedData, { testid: 'token-dash-board-usage-failed'"))
+  // 旧文案不再作为错误条渲染
+  assert.ok(!source.includes("tr('刷新失败，保留上次数据')"))
+  assert.ok(!source.includes("tr('范围数据加载失败')"))
 })
 
 test('P2 订阅窗口与 P1 同为单字号（Issue #6）', () => {

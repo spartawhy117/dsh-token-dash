@@ -96,6 +96,7 @@ window.__ModuleLoader__.load({
       '未定价': 'Unpriced', '请求': 'Req', '命中': 'Hit',
       'API 用量（按供应商）': 'API usage (by provider)',
       '订阅套餐（按供应商）': 'Subscription plans (by provider)',
+      '订阅额度：{text}': 'Subscription quota: {text}',
       '名称': 'Name', '已用': 'Used', '已用 / 预算': 'Used / budget', '计划余额': 'Planned left', '真实余额': 'Real balance',
       '本月已花': 'Spent this month',
       '今日': 'Today', '总费用': 'Total cost', '重试': 'Retry',
@@ -107,15 +108,19 @@ window.__ModuleLoader__.load({
       '时间范围': 'Time range',
       '刷新失败，保留上次数据': 'Refresh failed; keeping previous data',
       '范围数据加载失败': 'Range data failed to load',
+      '数据获取失败': 'Failed to fetch data',
       '范围数据加载中…': 'Loading range data…', '范围内暂无消耗': 'No usage in this range',
       'Tokens 括号说明': 'Tokens bracket legend',
       'Tokens 括号顺序：输入 / 缓存（读+写）/ 输出': 'Tokens bracket order: input / cache (read+write) / output',
       '真实 Tokens': 'Real Tokens',
       'Token 数据不可用': 'Token data unavailable', 'Token 数据加载中…': 'Loading Token data…',
-      '设置加载失败': 'Failed to load settings', '已保存': 'Saved',
+      '设置加载失败': 'Failed to load settings', '已保存': 'Saved', '已保存，刷新间隔已更新': 'Saved; refresh interval updated',
       '保存失败：{reason}': 'Save failed: {reason}', '请输入 0 或正数': 'Enter 0 or a positive number',
       '月度预算': 'Monthly budget', '账户余额': 'Account balance',
       '刷新间隔': 'Refresh interval', '立即刷新': 'Refresh now', '日志': 'Logs',
+      '设置': 'Settings', '显示': 'Display',
+      '输入框 Pill': 'Composer pill', '侧栏额度块': 'Sidebar quota block', '至少保留一个': 'Keep at least one',
+      '显示控制': 'Display controls', '内容': 'Content', '仅订阅': 'Subs only', '仅 API': 'API only',
       '查看日志': 'View logs', '打开日志文件夹': 'Open log folder', '导出日志': 'Export logs',
       '价格与版本': 'Prices and version', '价格表': 'Price table',
       '已重新检测': 'Rechecked', '已打开日志文件夹': 'Log folder opened',
@@ -291,7 +296,10 @@ window.__ModuleLoader__.load({
       return body.data
     }
 
-    async function putPrefs(prefs) {
+    /** 最近一次读 / 写到的 prefs（storeApplyPrefs 同步写入，仅供尚未挂载时的兜底读取）；显式声明，避免严格模式下隐式全局 ReferenceError。 */
+    let updatePrefsCache = null
+
+    async function putPrefs(prefs, { quiet = false } = {}) {
       const res = await fetch(`${API}/prefs`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
@@ -299,6 +307,10 @@ window.__ModuleLoader__.load({
       })
       const body = await res.json().catch(() => ({}))
       if (!res.ok || body?.ok !== true) throw new Error(body?.reason ?? `http-${res.status}`)
+      // 宿主返回归一后的 prefs（白名单 / 互斥兜底 / 模式回落）：写回 store 并在广播前用 prefs 重算 summary 视图，
+      // P1–P4 立即重渲染；不发任何数据请求（Issue #1）。
+      updatePrefsCache = body.data
+      storeApplyPrefs(body.data)
       return body.data
     }
 
@@ -477,6 +489,8 @@ window.__ModuleLoader__.load({
       },
       pillWrap: { position: 'relative', display: 'inline-flex', alignItems: 'center', order: 10, marginLeft: 8 },
       pillHover: { background: 'color-mix(in srgb, currentColor 8%, transparent)' },
+      // P1 失败态文本（summary 连续 3 次失败）：over 色提示「数据获取失败」，仍可点开 P2
+      pillFailed: { color: T.over },
       hint: {
         position: 'absolute', right: 12, bottom: 30, padding: '5px 8px', borderRadius: 6,
         background: T.tooltip, color: T.tooltipText, border: `1px solid ${T.border}`,
@@ -623,6 +637,10 @@ window.__ModuleLoader__.load({
         padding: '8px 0', minHeight: 24, borderTop: '1px solid color-mix(in srgb, currentColor 6%, transparent)',
       },
       settingsRowRefresh: { gridTemplateColumns: 'minmax(0,1fr) auto' },
+      // P3「显示」行（REQ-11）：40px 标签列 + 内容列；窄宽允许换行，不挤压不截断
+      settingsDisplayCell: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 16px', minWidth: 0 },
+      settingsDisplayItem: { display: 'inline-flex', alignItems: 'center', gap: 8, flex: 'none', fontSize: 11, lineHeight: '16px', color: T.muted, whiteSpace: 'nowrap' },
+      settingsDisplayHint: { margin: '-4px 0 0 52px', padding: '0 0 8px', fontSize: 11, lineHeight: '16px', color: T.warn },
       settingsGroup: { display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 },
       settingsGroupLeft: { justifySelf: 'start' },
       settingsGroupRight: { justifySelf: 'end' },
@@ -634,6 +652,78 @@ window.__ModuleLoader__.load({
       // P1 订阅段容器：窗口组之间单侧视觉留白 = gap 4 + 分隔符盒宽/2 − 墨迹宽/2 = 7px（Issue #1）
       pillGroup: { display: 'inline-flex', alignItems: 'center', gap: 4 },
       inlineWrap: { display: 'inline-flex', alignItems: 'center', gap: 4 },
+      // P4 侧栏底部订阅块（ui-design.md §6）：只新增外层容器，窗口节点全部复用 P1 的 SubWindow。
+      // 名称与窗口组之间固定 6px；行内放不下时窗口组整组（flex: 0 0 auto）换下一行。
+      // v2：max-height 45vh 高度守卫（REQ-16）。可点击线索只留 cursor + hover 底色 + aria-haspopup，常驻图标已删除（Issue #1）。
+      subFoot: {
+        position: 'fixed', zIndex: 40, boxSizing: 'border-box', cursor: 'pointer', outline: 'none',
+        display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 9px 4px',
+        maxHeight: '45vh', overflowY: 'auto', overflowX: 'hidden', scrollbarWidth: 'thin',
+        scrollbarColor: 'color-mix(in srgb, currentColor 28%, transparent) transparent',
+        background: 'var(--dsw-specific-sidebar-fill)', color: T.text, fontSize: 12, lineHeight: '16px',
+        transition: 'background .12s ease',
+      },
+      subFootHover: { background: 'color-mix(in srgb, currentColor 6%, var(--dsw-specific-sidebar-fill, transparent))' },
+      subFootRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 3, rowGap: 2, minWidth: 0 },
+      subFootName: {
+        flex: '0 1 auto', minWidth: 0, maxWidth: 64, fontSize: 12, lineHeight: '16px', fontWeight: 600,
+        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+      },
+      // 窗口组贴右缘（名称留左）：margin-left:auto 在 flex-wrap 下对首行与换行后的行都生效，换行后仍靠右
+      subFootGroup: { display: 'inline-flex', alignItems: 'center', gap: 2, flex: '0 0 auto', minWidth: 0, whiteSpace: 'nowrap', marginLeft: 'auto' },
+      subFootEmpty: { color: T.muted, fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap', marginLeft: 'auto' },
+      subFootSep: { display: 'block', height: 1, margin: '2px 0 0', background: T.border, opacity: 0.5, flex: 'none' },
+      // API 行（REQ-15）：名称 + 金额段两端对齐，金额段右对齐不拆、不画环
+      apiRow: { display: 'flex', flexWrap: 'nowrap', alignItems: 'center', columnGap: 3, minWidth: 0 },
+      apiName: {
+        flex: '0 1 auto', minWidth: 0, maxWidth: 64, fontSize: 12, lineHeight: '16px', fontWeight: 600,
+        whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+      },
+      apiAmts: { display: 'inline-flex', flexWrap: 'nowrap', alignItems: 'center', columnGap: 8, marginLeft: 'auto', flex: '0 0 auto', whiteSpace: 'nowrap' },
+      apiSeg: { display: 'inline-flex', alignItems: 'center', gap: 3, whiteSpace: 'nowrap' },
+      // API 行标签：与 styles.pillLabel 同规格（12px muted / 16px 行盒），单独一份避免 client-slots 对 pillLabel 用法计数漂移
+      apiLabel: { color: T.muted, fontSize: 12, lineHeight: '16px' },
+      // 显示控制浮层（REQ-14）：fixed，底边 = 块顶 − 8px，宽 min(236, 行宽)；侧栏底色 + 1px 边框 + 12px 圆角 + 阴影
+      subFootPop: {
+        '--td-accent': T.accent,
+        position: 'fixed', zIndex: 9999, boxSizing: 'border-box', padding: '12px 10px 8px', borderRadius: 12,
+        background: 'var(--dsw-specific-sidebar-fill, var(--dsw-alias-bg-layer-2, #1f1f1f))', color: T.text,
+        border: `1px solid ${T.border}`, boxShadow: '0 12px 32px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.35)',
+        display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12, lineHeight: '16px', outline: 'none',
+      },
+      subFootPopTitle: {
+        display: 'flex', alignItems: 'center', gap: 6, padding: '0 8px 6px', fontSize: 14, lineHeight: '20px',
+        fontWeight: 600, color: T.text,
+      },
+      subFootPopRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 34, padding: '0 8px', borderRadius: 8 },
+      subFootPopRowOn: { background: 'color-mix(in srgb, currentColor 4.5%, transparent)' },
+      subFootPopText: { minWidth: 0, whiteSpace: 'nowrap', color: T.text },
+      subFootPopSeg: {
+        display: 'flex', flex: '1 1 auto', minWidth: 0, height: 24, boxSizing: 'border-box', gap: 2,
+        borderRadius: 6, border: `1px solid ${T.border}`, overflow: 'hidden',
+      },
+      subFootPopSegItem: {
+        flex: 1, minWidth: 0, height: '100%', padding: '0 4px', border: 'none', borderRadius: 4,
+        background: 'transparent', color: T.muted, font: 'inherit', fontSize: 11, fontWeight: 500,
+        whiteSpace: 'nowrap', cursor: 'pointer',
+      },
+      subFootPopSegOn: {
+        background: 'color-mix(in srgb, var(--td-accent) 16%, transparent)',
+        color: 'var(--td-accent)', fontWeight: 600,
+      },
+      subFootPopHint: {
+        margin: '2px 8px 0', padding: '2px 8px 4px', borderRadius: 6, fontSize: 11, lineHeight: '16px',
+        display: 'flex', flexDirection: 'column', gap: 2,
+      },
+      // 互斥提示（有开关被禁用时）：warn 色 + 浅底 + 左侧强调条
+      subFootPopHintLead: { color: T.warn, background: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f0a020) 12%, transparent)', boxShadow: 'inset 2px 0 0 var(--dsw-alias-state-warn-primary, #f0a020)', fontWeight: 600 },
+      subFootPopHintWeak: { color: T.weak },
+      subFootPopDiv: { height: 1, margin: '6px 8px', background: T.border, opacity: 0.5 },
+      subFootPopLink: {
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, height: 32, padding: '0 8px',
+        borderRadius: 8, border: 'none', background: 'transparent', color: T.text, font: 'inherit', fontSize: 12,
+        lineHeight: '16px', cursor: 'pointer', width: '100%', boxSizing: 'border-box',
+      },
       gaugeMeta: { color: T.muted, fontSize: 11, lineHeight: '15px', whiteSpace: 'nowrap' },
       apiCards: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 12 },
       apiCard: {
@@ -826,8 +916,15 @@ window.__ModuleLoader__.load({
       if (name === 'close') return h('svg', props, h('path', { d: 'M6 6l12 12M18 6L6 18' }))
       if (name === 'check') return h('svg', props, h('path', { d: 'M20 6L9 17l-5-5' }))
       if (name === 'chevron') return h('svg', props, h('path', { d: 'M6 9l6 6 6-6' }))
+      if (name === 'arrow') return h('svg', props, h('path', { d: 'M5 12h14' }), h('path', { d: 'M13 6l6 6-6 6' }))
       if (name === 'download') return h('svg', props, h('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }), h('path', { d: 'M7 10l5 5 5-5' }), h('path', { d: 'M12 15V3' }))
       if (name === 'loader') return h('svg', { ...props, style: { ...style, animation: 'td-spin 1s linear infinite' } }, h('path', { d: 'M21 12a9 9 0 1 1-6.2-8.56' }))
+      // 滑杆（P4 可点击提示 G2，REQ-14）：三条横线与三个滑块；strokeWidth 1.3 让 12px 图标更轻
+      if (name === 'sliders') return h('svg', { ...props, strokeWidth: 1.3, viewBox: '0 0 24 24' },
+        h('path', { d: 'M4 6.5h16M4 12h16M4 17.5h16' }),
+        h('circle', { cx: 8, cy: 6.5, r: 2, fill: 'var(--dsw-specific-sidebar-fill, none)', fillOpacity: 1 }),
+        h('circle', { cx: 15, cy: 12, r: 2, fill: 'var(--dsw-specific-sidebar-fill, none)', fillOpacity: 1 }),
+        h('circle', { cx: 9.5, cy: 17.5, r: 2, fill: 'var(--dsw-specific-sidebar-fill, none)', fillOpacity: 1 }))
       return h('svg', props, h('path', { d: 'M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8' }), h('path', { d: 'M3 3v5h5' }), h('path', { d: 'M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16' }), h('path', { d: 'M16 16h5v5' }))
     }
 
@@ -929,13 +1026,16 @@ window.__ModuleLoader__.load({
       h(Tooltip, { open, anchorRef: triggerRef, text, onClose: close }))
     }
 
-    function Toggle({ checked, onChange, label }) {
+    function Toggle({ checked, onChange, label, disabled = false, testid }) {
+      // 互斥禁用（REQ-12）：半透明 + not-allowed；aria-disabled 表达语义，onClick 里再拦一层防键盘触发
       return h('button', {
         type: 'button', role: 'switch', 'aria-checked': checked, 'aria-label': label,
-        onClick: () => onChange(!checked),
+        'aria-disabled': disabled ? true : undefined, 'data-testid': testid,
+        onClick: () => { if (!disabled) onChange(!checked) },
         style: {
           width: 28, height: 16, borderRadius: 999, border: 'none', padding: 2,
-          display: 'flex', alignItems: 'center', cursor: 'pointer',
+          display: 'flex', alignItems: 'center', cursor: disabled ? 'not-allowed' : 'pointer',
+          opacity: disabled ? 0.38 : 1,
           background: checked ? T.accent : 'color-mix(in srgb, currentColor 25%, transparent)',
         },
       }, h('span', { style: {
@@ -978,28 +1078,326 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    /** 统一轮询：页面不可见暂停，恢复可见立即刷新并重排计时器。 */
-    function usePolling(task, { refreshMs, enabled = true }) {
-      const taskRef = useRef(task)
-      taskRef.current = task
-      useEffect(() => {
-        if (!enabled || !Number.isFinite(refreshMs) || refreshMs <= 0) return undefined
-        let timer = null
-        const stop = () => { if (timer !== null) { clearInterval(timer); timer = null } }
-        const start = () => {
-          stop()
-          timer = setInterval(() => { if (!document.hidden) taskRef.current?.() }, refreshMs)
-        }
-        const onVisibility = () => {
-          if (document.hidden) { stop(); return }
-          taskRef.current?.()
-          start()
-        }
-        start()
-        document.addEventListener('visibilitychange', onVisibility)
-        return () => { stop(); document.removeEventListener('visibilitychange', onVisibility) }
-      }, [refreshMs, enabled])
+    // ───────────────────────── vmStore：模块级单一数据层（Issue #1） ─────────────────────────
+    // 唯一数据源：prefs / summary（原始快照）/ usage（四 range）/ failures（按源连续失败计数）/
+    // lastAt / refreshing / 订阅者。唯一 timer 跟随 prefs.refreshMs；P1–P4 只订阅，不发数据请求。
+    const STORE_USAGE_RANGES = ['today', '7d', '30d', 'all']
+    const STORE_TIMEOUT_MS = 20_000
+    const STORE_FAIL_THRESHOLD = 3
+    const DEFAULT_REFRESH_MS = 60_000
+    /** P1 当前选中的 provider 路由名（由 Pill 的 active 同步），store 每拍按它拼 /summary?active=。 */
+    const activeProviderRef = { current: null }
+    const summaryPath = (active) => (typeof active === 'string' && active !== ''
+      ? `/summary?active=${encodeURIComponent(active)}`
+      : '/summary')
+
+    /** 发起一次 store 内部 GET：超时 20s（宿主冷启动探测可能接近该值）。 */
+    async function storeGet(path) {
+      const res = await fetch(`${API}${path}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(STORE_TIMEOUT_MS) })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok || body?.ok !== true) throw new Error(body?.reason ?? `http-${res.status}`)
+      return body.data
     }
+
+    /** 预算合成（原 P3 mergeBudgets 上移）：budgets 里有该 provider 时按 prefs 重算 budget。 */
+    function mergeBudgets(summary, prefs) {
+      const providers = (summary?.providers ?? []).map((provider) => {
+        const entry = prefs?.budgets?.[provider.id]
+        if (entry === undefined) return provider
+        const amount = Number(entry.amount) || 0
+        const used = Number(provider.budget?.used ?? provider.usage?.monthCost ?? 0)
+        const percent = amount > 0 ? Math.min(9.99, used / amount) : 0
+        const state = amount <= 0 ? 'unset' : percent >= 1 ? 'over' : percent >= 0.8 ? 'warn' : 'ok'
+        return {
+          ...provider,
+          budget: { ...(provider.budget ?? {}), amount, used, remaining: Math.max(0, amount - used), percent, state, currency: provider.currency },
+        }
+      })
+      return { ...summary, providers }
+    }
+
+    /** prefs 合成视图：显示字段与各类预算由 store.prefs 覆盖，VM 回显只作缺省兜底（P1–P4 统一读它）。 */
+    function composeSummary(summary, prefs) {
+      if (summary === null || summary === undefined) return null
+      const merged = mergeBudgets(summary, prefs)
+      if (prefs === null || prefs === undefined) return merged
+      return {
+        ...merged,
+        showBalance: prefs.showBalance !== false,
+        showPill: prefs.showPill !== false,
+        showSidebarQuota: prefs.showSidebarQuota !== false,
+        sidebarQuotaMode: prefs.sidebarQuotaMode ?? merged.sidebarQuotaMode,
+      }
+    }
+
+    /** 失败判定（按源，纯函数）：成功清零；失败 +1，每拍每源最多一次。旧快照始终保留。 */
+    function storeRecordResult(failures, key, ok) {
+      return { ...failures, [key]: ok === true ? 0 : (failures[key] ?? 0) + 1 }
+    }
+
+    /** 链式定时下一拍的延迟（纯函数）：本次完成后按 refreshMs - 已耗时 排下一拍，不小于 0。 */
+    function storeNextDelay(refreshMs, elapsedMs) {
+      const period = Number.isFinite(refreshMs) && refreshMs > 0 ? refreshMs : DEFAULT_REFRESH_MS
+      return Math.max(0, period - Math.max(0, Number(elapsedMs) || 0))
+    }
+
+    const storeState = {
+      prefs: null,
+      /** 最近一次成功到达的 SummaryVM 原始快照（active 同步成功写这里） */
+      summary: null,
+      usage: { today: null, '7d': null, '30d': null, all: null },
+      failures: { summary: 0 },
+      /** 上一拍（自动 / 手动）是否在途：refreshing 由它派生，P2 / P3 按钮与 loader 读它 */
+      refreshing: false,
+      /** 上次一拍成功完成的时间（ms）；0 = 尚未成功 */
+      lastAt: 0,
+      /** 最近一次拍完成的时刻（ms，无论成败），排下一拍用 */
+      lastAttemptAt: 0,
+      /** 最近一次拍耗时（ms），恢复可见时用于判断「是否该补一拍」 */
+      tickElapsed: 0,
+      listeners: new Set(),
+      timer: null,
+      started: false,
+      inFlight: null,
+      /** prefs 请求 / PUT 的序号：防止启动预取覆盖更新的 PUT 结果 */
+      prefsSeq: 0,
+      /** 最近一次选卡同步成功的时间（ms），用于拍内 active 竞态保护 */
+      syncedAt: 0,
+      /** 最近一次自动（非手动）拍结束的时间（ms），用于恢复可见时判断是否该补一拍 */
+      autoTickEndedAt: 0,
+      /** 订阅用派生视图：每次 emit 都生成新对象，组件按引用比较即可触发重渲染 */
+      view: null,
+    }
+
+    function storeView() {
+      return {
+        prefs: storeState.prefs,
+        summary: composeSummary(storeState.summary, storeState.prefs),
+        usage: storeState.usage,
+        failures: storeState.failures,
+        lastAt: storeState.lastAt,
+        refreshing: storeState.refreshing,
+        // 内部状态（组件只读）：选卡同步时间与 active 竞态保护
+        state: storeState,
+      }
+    }
+
+    function emitStore() {
+      storeState.view = storeView()
+      for (const listener of [...storeState.listeners]) {
+        try { listener() } catch { /* 单个订阅者异常不影响其它订阅者 */ }
+      }
+    }
+
+    const storeSubscribe = (listener) => {
+      storeState.listeners.add(listener)
+      return () => { storeState.listeners.delete(listener) }
+    }
+    const storeGetSnapshot = () => {
+      if (storeState.view === null) storeState.view = storeView()
+      return storeState.view
+    }
+
+    /** 订阅 store（React 外部 store）：返回 { prefs, summary, usage, failures, lastAt, refreshing }。 */
+    function useVmStore() {
+      if (typeof React.useSyncExternalStore === 'function') return React.useSyncExternalStore(storeSubscribe, storeGetSnapshot)
+      const [, setTick] = useState(0)
+      useEffect(() => storeSubscribe(() => setTick((value) => value + 1)), [])
+      return storeGetSnapshot()
+    }
+
+    /** 读取当前 prefs（供 P3 / P4 保存时作为基底）：store.prefs 优先，未就绪时回落最近一次 PUT 结果。 */
+    function storeGetPrefs() {
+      return storeState.prefs ?? updatePrefsCache
+    }
+
+    function storeRecord(key, ok) {
+      storeState.failures = storeRecordResult(storeState.failures, key, ok)
+    }
+
+    /** 触发 client 日志上报（同一事件限流）。 */
+    function logStoreError(event, error, path) {
+      reportClientLog('store', event, { path, message: String(error?.message ?? error).slice(0, 120) })
+    }
+
+    /**
+     * 选卡同步（active 变化）：只发一次 GET /summary?active=；成功照常写快照并清零 summary 失败计数；
+     * 失败不计入连续失败次数、保留旧快照。它不是刷新拍：不设 refreshing、不改周期、不起定时器、不拉 /usage。
+     */
+    async function storeFetchSummary({ active } = {}) {
+      try {
+        const data = await storeGet(summaryPath(active))
+        storeState.summary = data
+        storeState.syncedAt = Date.now()
+        storeRecord('summary', true)
+        emitStore()
+        return data
+      } catch (error) {
+        logStoreError('fetch.summary.error', error, 'summary')
+        return null
+      }
+    }
+
+    /** 一拍：先 summary（宿主到期会 await 探测），成功后再并发 4 个 /usage；各源独立计数、失败保留旧快照。 */
+    function storeRunTick({ manual = false } = {}) {
+      if (storeState.inFlight !== null) return storeState.inFlight
+      storeState.refreshing = true
+      emitStore()
+      const startedAt = Date.now()
+      const tick = (async () => {
+        let summaryOk = false
+        let summaryData = null
+        try {
+          const data = await storeGet(summaryPath(activeProviderRef.current))
+          if (data?.providersDegraded === true) {
+            // providersDegraded 的响应按失败处理、不覆盖上次快照
+            summaryOk = false
+          } else {
+            summaryData = data
+            summaryOk = true
+          }
+        } catch (error) {
+          logStoreError('fetch.summary.error', error, 'summary')
+        }
+        // 拍内若 active 被切换且选卡同步已写入（syncedAt 晚于本拍开始），本拍的旧 active 结果既不覆盖新快照、
+        // 也不计入失败次数（它不是用户看到的失败）。usage 与 active 无关，照常写。
+        if (storeState.syncedAt > startedAt) {
+          summaryData = null
+          summaryOk = false
+        } else {
+          if (summaryData !== null) storeState.summary = summaryData
+          storeRecord('summary', summaryOk)
+        }
+        const usageResults = await Promise.all(STORE_USAGE_RANGES.map(async (range) => {
+          try {
+            const data = await storeGet(`/usage?range=${encodeURIComponent(range)}`)
+            return { range, ok: true, data }
+          } catch (error) {
+            logStoreError('fetch.usage.error', error, 'usage')
+            return { range, ok: false, data: null }
+          }
+        }))
+        for (const result of usageResults) {
+          storeRecord(`usage:${result.range}`, result.ok)
+          if (result.ok) storeState.usage[result.range] = result.data
+        }
+        if (summaryOk) storeState.lastAt = Date.now()
+        return summaryOk
+      })()
+      storeState.inFlight = tick
+      const finish = () => {
+        const endedAt = Date.now()
+        storeState.inFlight = null
+        storeState.refreshing = false
+        storeState.lastAttemptAt = endedAt
+        storeState.tickElapsed = endedAt - startedAt
+        // 只有自动拍（自动定时 / 启动 / 恢复补拍）参与「恢复可见是否该补一拍」判定；手动刷新不重置周期起点也不提前补拍
+        if (manual !== true) storeState.autoTickEndedAt = endedAt
+        scheduleNextTick()
+        emitStore()
+      }
+      // 拍结束（无论成败）统一收尾：清 in-flight、排下一拍、广播；错误已在各源内部吞掉并计数
+      tick.then(finish, finish)
+      return tick
+    }
+
+    const storePeriod = () => (Number.isFinite(storeState.prefs?.refreshMs) && storeState.prefs.refreshMs > 0 ? storeState.prefs.refreshMs : DEFAULT_REFRESH_MS)
+
+    /** 按 prefs.refreshMs 排下一拍（链式 setTimeout；唯一建立定时器的地方）。页面隐藏时不排。 */
+    function scheduleNextTick() {
+      if (storeState.timer !== null) { clearTimeout(storeState.timer); storeState.timer = null }
+      if (!storeState.started) return
+      if (typeof document !== 'undefined' && document.hidden) return
+      const period = storePeriod()
+      const elapsed = Math.max(0, Date.now() - storeState.lastAttemptAt)
+      const delay = storeNextDelay(period, elapsed)
+      storeState.timer = setTimeout(() => {
+        storeState.timer = null
+        if (typeof document !== 'undefined' && document.hidden) return
+        void storeRunTick()
+      }, delay)
+    }
+
+    /** 页面可见性：隐藏停表；恢复时距上次成功已满一个周期才补一拍，否则只补回剩余计时（不做额外请求）。 */
+    function onStoreVisibility() {
+      if (!storeState.started) return
+      if (typeof document !== 'undefined' && document.hidden) {
+        if (storeState.timer !== null) { clearTimeout(storeState.timer); storeState.timer = null }
+        return
+      }
+      if (storeState.timer === null && storeState.inFlight === null) {
+        // 距上次自动拍结束（无则距启动）满一个周期才补一拍；否则只补回剩余计时（不多发）
+        const since = storeState.autoTickEndedAt > 0 ? storeState.autoTickEndedAt : storeState.startedAt
+        const due = since === 0 || Date.now() - since >= storePeriod()
+        if (due) void storeRunTick()
+        else scheduleNextTick()
+      }
+    }
+
+    /** 启动（apply 调用）：立即一拍 + 起计时；仅启动时取一次 /prefs（之后只在 PUT 成功后更新）。可重复调用。 */
+    function storeStart() {
+      if (storeState.started) return
+      storeState.started = true
+      storeState.startedAt = Date.now()
+      storeState.autoTickEndedAt = 0
+      const prefsToken = ++storeState.prefsSeq
+      void storeGet('/prefs').then((prefs) => {
+        if (prefsToken !== storeState.prefsSeq) return
+        storeState.prefs = prefs
+        if (storeState.timer !== null) scheduleNextTick()
+        emitStore()
+      }).catch((error) => { logStoreError('fetch.prefs.error', error, 'prefs') })
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', onStoreVisibility)
+      }
+      void storeRunTick()
+    }
+
+    /** 手动刷新（P2 刷新位 / P3 刷新 / 错误重试）：立即一拍，同样按源计数、同样刷新 refreshing。 */
+    function storeRefreshNow() {
+      return storeRunTick({ manual: true })
+    }
+
+    /**
+     * 保存 prefs 成功后由 putPrefs 调用：更新 store.prefs，并在广播前用 prefs 重算 summary 视图
+     * （显示字段 + 各类预算），P1–P4 立即重渲染、不发数据请求。周期变化时按新周期重排下一拍。
+     */
+    function storeApplyPrefs(prefs) {
+      storeState.prefsSeq += 1
+      storeState.prefs = prefs
+      storeState.summary = storeState.summary === null ? null : mergeBudgets(storeState.summary, prefs)
+      if (storeState.timer !== null) scheduleNextTick()
+      emitStore()
+      return prefs
+    }
+
+    /** 重新取一次 /prefs（仅 P3 设置加载失败后的手动重试使用；正常节奏只在 PUT 成功后更新 prefs）。 */
+    async function reloadPrefs() {
+      try {
+        const prefs = await storeGet('/prefs')
+        storeState.prefsSeq += 1
+        storeState.prefs = prefs
+        if (storeState.timer !== null) scheduleNextTick()
+        emitStore()
+        return true
+      } catch (error) {
+        logStoreError('fetch.prefs.error', error, 'prefs')
+        return false
+      }
+    }
+    /** 停表并解绑可见性监听（生命周期 / 测试用）。 */
+    function storeStop() {
+      storeState.started = false
+      storeState.startedAt = 0
+      storeState.autoTickEndedAt = 0
+      if (storeState.timer !== null) { clearTimeout(storeState.timer); storeState.timer = null }
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onStoreVisibility)
+      }
+    }
+
+    /** 失败阈值判断：某个源连续失败达到 3 次时对应数据区显示「数据获取失败」。 */
+    const storeFailed = (failures, key) => (failures?.[key] ?? 0) >= STORE_FAIL_THRESHOLD
 
     /** 进度环：空环 / 正常 / 临界三态，弧色只取宿主 token。 */
     function ProgressRing({ percent, state = 'normal', size = 14, stroke = 2 }) {
@@ -1054,10 +1452,10 @@ window.__ModuleLoader__.load({
      * 且**不带** PercentValue 那 2px 字形补偿——补偿会把该文本框整体上移 1px，
      * 在「全行同字号」时反而制造基线差。不传该参数时保持原有行为，P2 / P3 不受影响。
      */
-    function InlineRing({ percent, state = stateOf(percent), size = 14, stroke = 2, text, fontSize, percentLineHeight, ringShift, testid, percentTestid }) {
+    function InlineRing({ percent, state = stateOf(percent), size = 14, stroke = 2, text, fontSize, percentLineHeight, ringShift, testid, percentTestid, gap = 4 }) {
       return h('span', {
         'data-testid': testid,
-        style: { display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 },
+        style: { display: 'inline-flex', alignItems: 'center', gap, minWidth: 0 },
       },
         h('span', {
           // P1 传 ringShift：环下移 0.75px，让环墨迹中心对齐同一行文字的墨迹中心（Issue #1）。
@@ -1690,6 +2088,7 @@ window.__ModuleLoader__.load({
         // 三个窗口因此散成三块，看不出同属一条套餐。
         if (index > 0) nodes.push(h('span', { key: `sep-${plan.key}`, style: { color: T.weak } }, '・'))
         nodes.push(h('span', { key: plan.key, style: styles.inlineWrap },
+          // P1 不传 gap → SubWindow / InlineRing 默认 4（与 v1 一致）；P4 紧凑规格才传 2
           h(SubWindow, { plan, showTime: false, ringSize: 14, ringStroke: 2, labelFontSize: 12, ringTestId: `token-dash-pill-ring-${plan.key}` })))
       }
       // 包进 gap:4 的容器：窗口组之间的间距由它决定，pill 的 gap:6 只发生一次
@@ -1697,6 +2096,403 @@ window.__ModuleLoader__.load({
       return [h('span', { key: 'subgroup', style: styles.pillGroup }, nodes)]
     }
 
+    /** P4：全部订阅 provider，保持 SummaryVM 顺序；不排序、不去重、不筛选。 */
+    function subscriptionProviders(providers) {
+      return (Array.isArray(providers) ? providers : []).filter((provider) => provider?.kind === 'subscription')
+    }
+
+    /** P4 短名：去掉名称末尾的 Coding 后缀（GLM Coding → GLM、Kimi Coding → Kimi）；结果为空时回退原名。 */
+    function subscriptionDisplayName(provider) {
+      const raw = String(provider?.name ?? provider?.id ?? '').trim()
+      if (raw === '') return ''
+      const short = raw.replace(/\s*coding$/i, '').trim()
+      return short === '' ? raw : short
+    }
+
+    /** 三家缩写码（REQ-22）：只缩写最长的三家，按 provider.id 查；不做全量缩写表。 */
+    const PROVIDER_SHORT = { 'opencode-go': 'OC', 'command-code': 'CC', openrouter: 'OR' }
+
+    /** P4 展示名：订阅行与 API 行共用；命中缩写码优先，未命中回退 subscriptionDisplayName（title 仍用 VM 全名）。 */
+    function quotaDisplayName(provider, shortTable = PROVIDER_SHORT) {
+      const id = provider?.id
+      if (typeof id === 'string' && shortTable !== null && Object.prototype.hasOwnProperty.call(shortTable, id)) return shortTable[id]
+      return subscriptionDisplayName(provider)
+    }
+
+    /** P4 内容模式白名单（REQ-20）：只接受 all / subscription / api，非法值回落 all。 */
+    const QUOTA_MODES = ['all', 'subscription', 'api']
+    function quotaModeOf(value) {
+      return QUOTA_MODES.includes(value) ? value : 'all'
+    }
+
+    /**
+     * P4 按内容模式过滤行（REQ-20 / CHG-18）：all 两类都留；subscription 只留订阅；api 只留 API。
+     * 被过滤的一类整类不渲染、不占位；返回过滤后的 providers（保持 VM 顺序，仍含两类 kind）。
+     */
+    function quotaModeRows(providers, mode) {
+      const list = Array.isArray(providers) ? providers : []
+      const normalized = quotaModeOf(mode)
+      const filtered = normalized === 'subscription'
+        ? list.filter((provider) => provider?.kind === 'subscription')
+        : normalized === 'api'
+          ? list.filter((provider) => provider?.kind === 'api')
+          : list.filter((provider) => provider?.kind === 'subscription' || provider?.kind === 'api')
+      return { mode: normalized, providers: filtered }
+    }
+
+    /** P4 API 行（REQ-15）：全部 kind === 'api' provider，保持 VM 顺序。 */
+    function apiRows(providers) {
+      return (Array.isArray(providers) ? providers : []).filter((provider) => provider?.kind === 'api')
+    }
+
+    /**
+     * P4 窗口组（REQ-19 紧凑规格）：与 P1 订阅段同一套 SubWindow 节点，但窗口组不可拆（整组换行）。
+     * 环 10/1.5、窗口内 gap 2、窗口组 gap 2（styles.subFootGroup）、分隔符两侧 margin 1px；P1 的 14/2 与 gap 4 不变。
+     */
+    function SubscriptionFooterWindows({ provider }) {
+      const windows = Array.isArray(provider.windows) ? provider.windows : []
+      if (windows.length === 0) return h('span', { style: styles.subFootEmpty }, subscriptionEmptyText(provider))
+      const nodes = []
+      for (const [index, plan] of windows.slice(0, 3).entries()) {
+        if (index > 0) nodes.push(h('span', { key: `sep-${plan.key}`, style: { color: T.weak, margin: '0 1px' } }, '・'))
+        nodes.push(h('span', { key: plan.key, style: { display: 'inline-flex', alignItems: 'center', gap: 2, whiteSpace: 'nowrap' } },
+          h(SubWindow, { plan, showTime: false, ringSize: 10, ringStroke: 1.5, labelFontSize: 12, gap: 2, ringTestId: `token-dash-subfoot-ring-${provider.id ?? 'provider'}-${plan.key}` })))
+      }
+      return h('span', { style: styles.subFootGroup }, nodes)
+    }
+
+    /**
+     * P4 API 行（REQ-15）：短名 + 「今日」金额 + 「余额」金额；标签 styles.pillLabel、金额 styles.num；
+     * 金额段右对齐不拆、不画环。余额为 null（账户余额开关关）时整段不渲染；
+     * 无余额 / 未配置 / 不支持时显示「余额 —」，查询失败显示「余额 查询失败」。
+     */
+    function SubscriptionFooterApiRow({ provider, showBalance }) {
+      const balance = balanceText(provider, showBalance)
+      const fullName = typeof provider?.name === 'string' && provider.name !== '' ? provider.name : undefined
+      const today = fmtMoney(provider?.usage?.todayCost, provider?.currency)
+      return h('div', {
+        'data-testid': `token-dash-subfoot-api-${provider?.id ?? 'provider'}`,
+        'data-quota-row': 'api',
+        style: styles.apiRow,
+      },
+        h('span', { style: styles.apiName, title: fullName }, quotaDisplayName(provider)),
+        h('span', { style: styles.apiAmts },
+          h('span', { 'data-testid': `token-dash-subfoot-api-today-${provider?.id ?? 'provider'}`, style: styles.apiSeg },
+            h('span', { style: styles.apiLabel }, tr('今日')),
+            h('span', { style: styles.num }, today)),
+          balance === null
+            ? null
+            : h('span', { 'data-testid': `token-dash-subfoot-api-balance-${provider?.id ?? 'provider'}`, style: styles.apiSeg },
+              h('span', { style: styles.apiLabel }, tr('余额')),
+              h('span', { style: styles.num }, balance))))
+    }
+
+    /** P4 块级无障碍概述：`订阅额度：GLM 5h 42.5%、周 18.2%；Kimi …`（名称用 VM 全名，REQ-22）。 */
+    function subscriptionFooterLabel(providers) {
+      return providers.map((provider) => {
+        const name = String(provider?.name ?? provider?.id ?? '').trim() || subscriptionDisplayName(provider)
+        const windows = Array.isArray(provider.windows) ? provider.windows : []
+        const text = windows.length === 0
+          ? subscriptionEmptyText(provider)
+          : windows.slice(0, 3).map((plan) => `${windowLabel(plan.key)} ${fmtPercent(plan.usedPercent)}`).join('、')
+        return `${name || provider.id || ''} ${text}`.trim()
+      }).join('；')
+    }
+
+    const QUOTA_MODE_OPTIONS = [
+      { value: 'all', label: '全部' },
+      { value: 'subscription', label: '仅订阅' },
+      { value: 'api', label: '仅 API' },
+    ]
+
+    /**
+     * P4 显示控制浮层（REQ-14 / CHG-15）：fixed，贴块上沿 8px，宽 min(236, 行宽)。
+     * 自上而下：标题「显示控制」→「内容」分段（全部 / 仅订阅 / 仅 API）→ 开关「输入框 Pill」→ 开关「侧栏额度块」
+     * → 11px 提示「至少保留一个」（仅互斥生效时显示）→ 整行按钮「全量看板」（跳 P3）。
+     * 外部 mousedown（块与浮层内不算外部）+ Escape 关闭；分段永不禁用（REQ-20）。
+     */
+    function DisplayControlPopover({ anchorLeft, anchorWidth, anchorBottom, prefs, blockRef, popRef, onSave, onOpenBoard, onClose }) {
+      const [pos, setPos] = useState(null)
+      const [failedReason, setFailedReason] = useState(null)
+      const saveSeq = useRef(0)
+      const localRef = useRef(null)
+      const popRefLocal = popRef ?? localRef
+      // 浮层位置：底边 = 块顶 − 8px（anchorBottom 是块底距视口底边的距离 + 4 → 块顶 = innerHeight - (anchorBottom - 4)），
+      // left = rect.left，width = min(236, rect.width)。块高度变化后由 ResizeObserver 复测（REQ-14 / RSK-05）。
+      const measurePop = useCallback(() => {
+        const block = blockRef?.current
+        if (block === null || block === undefined) { setPos(null); return }
+        const rect = block.getBoundingClientRect()
+        if (rect.width <= 0) { setPos(null); return }
+        const width = Math.min(236, Math.max(160, rect.width))
+        const bottom = Math.max(0, window.innerHeight - rect.top + 8)
+        const left = Math.max(0, Math.min(rect.left, window.innerWidth - width - 4))
+        setPos((current) => (current !== null && current.left === left && current.bottom === bottom && current.width === width ? current : { left, bottom, width }))
+      }, [blockRef])
+      useLayoutEffect(() => {
+        measurePop()
+        const raf = requestAnimationFrame(measurePop)
+        const timer = setTimeout(measurePop, 120)
+        const block = blockRef?.current ?? null
+        const observer = typeof ResizeObserver === 'function' && block !== null ? new ResizeObserver(() => measurePop()) : null
+        if (block !== null) observer?.observe(block)
+        window.addEventListener('resize', measurePop)
+        return () => {
+          observer?.disconnect()
+          window.removeEventListener('resize', measurePop)
+          cancelAnimationFrame(raf)
+          clearTimeout(timer)
+        }
+      }, [measurePop, anchorBottom, anchorWidth, anchorLeft, blockRef])
+      // 外部 mousedown（块与浮层内不算外部）+ Escape 关闭
+      useEffect(() => {
+        const onDown = (event) => {
+          const target = event.target
+          if (blockRef?.current?.contains?.(target)) return
+          if (popRefLocal.current?.contains?.(target)) return
+          onClose?.()
+        }
+        const onKey = (event) => { if (event.key === 'Escape') onClose?.() }
+        document.addEventListener('mousedown', onDown)
+        document.addEventListener('keydown', onKey)
+        return () => {
+          document.removeEventListener('mousedown', onDown)
+          document.removeEventListener('keydown', onKey)
+        }
+      }, [blockRef, popRefLocal, onClose])
+      if (prefs === null || prefs === undefined) return null
+      const showPill = prefs.showPill !== false
+      const showSidebarQuota = prefs.showSidebarQuota !== false
+      const pillDisabled = !showSidebarQuota
+      const quotaDisabled = !showPill
+      const hintVisible = pillDisabled || quotaDisabled
+      // 开关保存（REQ-13）：onSave 失败时不更新 prefs → 开关保持保存前的值（回滚），并显示失败原因。
+      // 连点 / 乱序：只保留最新一次保存的失败原因（旧请求的失败不覆盖新状态）。
+      const saveToggle = async (key, next) => {
+        saveSeq.current += 1
+        const seq = saveSeq.current
+        setFailedReason(null)
+        const result = await onSave?.({ [key]: next })
+        if (seq !== saveSeq.current) return
+        if (result !== undefined && result?.ok !== true) setFailedReason(result?.reason ?? 'unknown')
+      }
+      return h('div', {
+        ref: popRefLocal,
+        'data-testid': 'token-dash-subfoot-popover',
+        role: 'dialog',
+        'aria-label': tr('显示控制'),
+        style: {
+          ...styles.subFootPop,
+          ...(pos === null ? { opacity: 0, left: Math.max(0, anchorLeft ?? 0), bottom: anchorBottom ?? 0, width: Math.min(236, anchorWidth ?? 236) } : { left: pos.left, bottom: pos.bottom, width: pos.width }),
+        },
+      },
+        h('div', { 'data-testid': 'token-dash-subfoot-pop-title', style: styles.subFootPopTitle },
+          h(Icon, { name: 'sliders', size: 12 }), h('span', null, tr('显示控制'))),
+        h('div', { 'data-testid': 'token-dash-subfoot-pop-content', style: { ...styles.subFootPopRow, flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '2px 8px 4px' } },
+          h('span', { style: { ...styles.muted, fontSize: 11 } }, tr('内容')),
+          h('div', { 'data-testid': 'token-dash-subfoot-pop-mode', role: 'radiogroup', 'aria-label': tr('内容'), style: styles.subFootPopSeg },
+            ...QUOTA_MODE_OPTIONS.map((option) => {
+              const selected = option.value === prefs.sidebarQuotaMode
+              return h('button', {
+                key: option.value, type: 'button', role: 'radio', 'aria-checked': selected,
+                'data-testid': `token-dash-subfoot-pop-mode-${option.value}`,
+                'aria-label': tr(option.label),
+                onClick: () => saveToggle('sidebarQuotaMode', option.value),
+                style: { ...styles.subFootPopSegItem, ...(selected ? styles.subFootPopSegOn : null) },
+              }, tr(option.label))
+            }))),
+        h('div', {
+          'data-testid': 'token-dash-subfoot-pop-option',
+          'data-option': 'pill',
+          'data-disabled': pillDisabled ? 'true' : undefined,
+          style: { ...styles.subFootPopRow, ...(showPill ? styles.subFootPopRowOn : null), ...(pillDisabled ? { cursor: 'not-allowed' } : null) },
+        },
+          h('span', { style: { ...styles.subFootPopText, ...(pillDisabled ? { color: T.muted, opacity: 0.6 } : null) } }, tr('输入框 Pill')),
+          h(Toggle, { checked: showPill, label: tr('输入框 Pill'), testid: 'token-dash-subfoot-toggle-pill', disabled: pillDisabled, onChange: (next) => saveToggle('showPill', next) })),
+        h('div', {
+          'data-testid': 'token-dash-subfoot-pop-option',
+          'data-option': 'sidebar',
+          'data-disabled': quotaDisabled ? 'true' : undefined,
+          style: { ...styles.subFootPopRow, ...(showSidebarQuota && !quotaDisabled ? styles.subFootPopRowOn : null), ...(quotaDisabled ? { cursor: 'not-allowed' } : null) },
+        },
+          h('span', { style: { ...styles.subFootPopText, ...(quotaDisabled ? { color: T.muted, opacity: 0.6 } : null) } }, tr('侧栏额度块')),
+          h(Toggle, { checked: showSidebarQuota, label: tr('侧栏额度块'), testid: 'token-dash-subfoot-toggle-sidebar', disabled: quotaDisabled, onChange: (next) => saveToggle('showSidebarQuota', next) })),
+        hintVisible || failedReason !== null
+          ? h('div', {
+            'data-testid': 'token-dash-subfoot-pop-hint',
+            role: 'status',
+            style: { ...styles.subFootPopHint, ...(hintVisible ? styles.subFootPopHintLead : styles.subFootPopHintWeak) },
+          },
+            hintVisible ? h('span', null, tr('至少保留一个')) : null,
+            failedReason !== null
+              ? h('span', { 'data-testid': 'token-dash-subfoot-pop-error', role: 'alert' }, tr('保存失败：{reason}', { reason: failedReason }))
+              : null)
+          : null,
+        h('div', { 'data-testid': 'token-dash-subfoot-pop-div', 'aria-hidden': true, style: styles.subFootPopDiv }),
+        h('button', {
+          type: 'button',
+          'data-testid': 'token-dash-subfoot-open-board',
+          onClick: () => onOpenBoard?.(),
+          style: styles.subFootPopLink,
+        }, h('span', null, tr('全量看板')), h(Icon, { name: 'arrow', size: 12 })))
+    }
+
+    /**
+     * P4 侧栏底部订阅块（ui-design.md §6）。
+     *
+     * 槽位是 root list 的横向行，直接放会与 Remote 争宽；所以渲染一个 display:contents 的锚点，
+     * 测量 `.footerActions` 的 rect 后把内容 fixed 贴在它上方 4px。块本身不参与宿主布局、
+     * 不改任何宿主样式。宽侧栏才渲染；无订阅 provider 时返回 null。
+     */
+    function SubscriptionFooter({ wide }) {
+      const [, setTick] = useState(0)
+      const [anchor, setAnchor] = useState(null)
+      const [open, setOpen] = useState(false)
+      const [hover, setHover] = useState(false)
+      const markerRef = useRef(null)
+      const blockRef = useRef(null)
+      const popRef = useRef(null)
+      useEffect(() => {
+        if (localeService?.subscribe === undefined) return undefined
+        return localeService.subscribe(() => setTick((value) => value + 1))
+      }, [])
+      // 数据层（Issue #1）：P4 只订阅 vmStore，挂载 / 展开浮层 / 保存 prefs 都不发数据请求。
+      // summary 为 prefs 合成视图（显示开关与内容模式即时生效）；prefs 只读 store.prefs 作为浮层开关来源。
+      const store = useVmStore()
+      const summary = store.summary
+      const prefs = store.prefs
+      const summaryFailed = storeFailed(store.failures, 'summary')
+      // 浮层开关保存（REQ-13）：putPrefs 成功后 store 更新 prefs 并合成 summary 视图 → P1 / P4 立即重渲染；
+      // 失败时 prefs 不变（开关回滚）并返回原因。
+      const savePrefs = useCallback(async (patch) => {
+        const base = prefs ?? updatePrefsCache
+        if (base === null || base === undefined) return { ok: false, reason: 'not-ready' }
+        try {
+          await putPrefs({ ...base, ...patch })
+          return { ok: true }
+        } catch (error) {
+          return { ok: false, reason: String(error?.message ?? error) }
+        }
+      }, [prefs])
+      // 入口判定（REQ-11 / REQ-20）：wide → showSidebarQuota → 过滤后行数；任一不满足整块不渲染。
+      const quotaMode = quotaModeOf(summary?.sidebarQuotaMode ?? prefs?.sidebarQuotaMode)
+      const rows = quotaModeRows(summary?.providers, quotaMode)
+      const providers = subscriptionProviders(rows.providers)
+      const apiProviders = apiRows(rows.providers)
+      const count = providers.length + apiProviders.length
+      const showSidebarQuota = summary?.showSidebarQuota !== false
+      // 浮层视图：内容模式与两个开关以 store prefs 合成视图为准（VM 回显兜底）。
+      const prefsView = {
+        showPill: summary?.showPill !== false,
+        showSidebarQuota,
+        sidebarQuotaMode: quotaMode,
+      }
+      const toggleOpen = () => {
+        if (open) { setOpen(false); return }
+        if (anchor === null) return
+        setOpen(true)
+      }
+      const closePopover = useCallback(() => {
+        setOpen(false)
+        setTimeout(() => blockRef.current?.focus?.(), 0)
+      }, [])
+      const measure = useCallback(() => {
+        const marker = markerRef.current
+        if (marker === null) return
+        const slot = marker.closest('[data-slot="sidebar.footer.action"]')
+        const row = slot?.parentElement ?? null
+        const rect = row?.getBoundingClientRect()
+        // 行高可能为 0（宿主没有其它 footer occupant、只有本块时），只要求宽度可用。
+        if (rect === undefined || rect.width <= 0) { setAnchor(null); return }
+        const next = { left: rect.left, width: rect.width, bottom: Math.max(0, window.innerHeight - rect.top + 4) }
+        setAnchor((current) => (current !== null && current.left === next.left && current.width === next.width && current.bottom === next.bottom ? current : next))
+      }, [])
+      // 收起 / 无行 / 关闭开关时浮层一并关闭（块不渲染 → 浮层不可达）。
+      useEffect(() => {
+        if (wide !== true || showSidebarQuota === false || (count === 0 && summaryFailed !== true)) setOpen(false)
+      }, [wide, count, showSidebarQuota])
+      useLayoutEffect(() => {
+        if (wide !== true || (count === 0 && summaryFailed !== true)) { setAnchor(null); return undefined }
+        measure()
+        const marker = markerRef.current
+        const row = marker?.closest('[data-slot="sidebar.footer.action"]')?.parentElement ?? null
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => measure()) : null
+        if (row !== null) observer?.observe(row)
+        window.addEventListener('resize', measure)
+        window.addEventListener('scroll', measure, true)
+        const raf = requestAnimationFrame(measure)
+        const timer = setTimeout(measure, 150)
+        return () => {
+          observer?.disconnect()
+          window.removeEventListener('resize', measure)
+          window.removeEventListener('scroll', measure, true)
+          cancelAnimationFrame(raf)
+          clearTimeout(timer)
+        }
+      }, [wide, count, summaryFailed, measure])
+      // 入口判定（Issue #1 失败区）：summary 连续失败 3 次时显示单行「数据获取失败」，
+      // 仍保留块（可点开浮层开关），即使从无旧数据（count === 0）也渲染。
+      if (wide !== true || showSidebarQuota === false) return null
+      const failedBlock = summaryFailed === true
+      if (!failedBlock && count === 0) return null
+      const labelText = failedBlock ? tr('数据获取失败') : subscriptionFooterLabel(providers)
+      return h('span', { ref: markerRef, style: { display: 'contents' } },
+        anchor === null
+          ? null
+          : h('div', {
+            ref: blockRef,
+            'data-testid': 'token-dash-subfoot',
+            role: 'button',
+            tabIndex: 0,
+            'aria-expanded': open,
+            'aria-haspopup': 'dialog',
+            'aria-label': tr('订阅额度：{text}', { text: labelText }),
+            // 块盖在侧栏滚动区底部：自身接收指针，避免点击穿透到被遮住的会话行。
+            style: { ...styles.subFoot, left: anchor.left, width: anchor.width, bottom: anchor.bottom, ...(hover || open ? styles.subFootHover : {}) },
+            onClick: () => toggleOpen(),
+            onMouseEnter: () => setHover(true),
+            onMouseLeave: () => setHover(false),
+            onFocus: () => setHover(true),
+            onBlur: () => setHover(false),
+            onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleOpen() } },
+          },
+            failedBlock
+              ? h('span', { 'data-testid': 'token-dash-subfoot-failed', style: styles.subFootEmpty }, tr('数据获取失败'))
+              : [
+                ...providers.map((provider, index) => h('div', {
+                  key: provider.id ?? `sub-${index}`,
+                  'data-testid': `token-dash-subfoot-row-${provider.id ?? index}`,
+                  style: styles.subFootRow,
+                },
+                  // title 给 VM 全名（短名过长时才用得上）。
+                  h('span', {
+                    style: styles.subFootName,
+                    title: typeof provider.name === 'string' && provider.name !== '' ? provider.name : undefined,
+                  }, quotaDisplayName(provider)),
+                  h(SubscriptionFooterWindows, { provider }))),
+                providers.length > 0 && apiProviders.length > 0
+                  ? h('span', { 'data-testid': 'token-dash-subfoot-sep', 'aria-hidden': true, style: styles.subFootSep })
+                  : null,
+                ...apiProviders.map((provider, index) => h(SubscriptionFooterApiRow, {
+                  key: provider.id ?? `api-${index}`,
+                  provider,
+                  showBalance: summary?.showBalance,
+                })),
+              ]),
+        open && anchor !== null
+          ? h(DisplayControlPopover, {
+            anchorLeft: anchor.left,
+            anchorWidth: anchor.width,
+            anchorBottom: anchor.bottom,
+            prefs: prefsView,
+            blockRef: blockRef,
+            popRef: popRef,
+            onSave: savePrefs,
+            onOpenBoard: () => { setOpen(false); openBoardPage() },
+            onClose: () => closePopover(),
+          })
+          : null)
+    }
     function LocaleRoot(props) {
       const [, setTick] = useState(0)
       useEffect(() => {
@@ -1705,10 +2501,6 @@ window.__ModuleLoader__.load({
       }, [])
       return h(Pill, props)
     }
-
-    const summaryPath = (active) => (typeof active === 'string' && active !== ''
-      ? `/summary?active=${encodeURIComponent(active)}`
-      : '/summary')
 
     /**
      * 从投影取「用户当前选中」的 provider。
@@ -1735,71 +2527,46 @@ window.__ModuleLoader__.load({
       const updateState = useUpdateSnapshot()
       const hasUpdate = updateState.phase === 'available' || updateState.phase === 'confirm'
       const active = useActiveProvider(props)
-      const [summary, setSummary] = useState(null)
       const [open, setOpen] = useState(false)
-      const [error, setError] = useState(false)
-      const [refreshMs, setRefreshMs] = useState(60000)
-      const [refreshing, setRefreshing] = useState(false)
       const [hover, setHover] = useState(false)
       const [hint, setHint] = useState(false)
       const [panelMaxHeight, setPanelMaxHeight] = useState('70vh')
       const [panelShift, setPanelShift] = useState(0)
       const pillRef = useRef(null)
       const panelRef = useRef(null)
-      const lastLoadAt = useRef(0)
+      const lastActiveSyncRef = useRef(null)
 
       useEffect(() => {
         try { if (window.localStorage.getItem('token-dash-hint-seen') !== '1') setHint(true) } catch { /* ignore */ }
       }, [])
 
-      // active 放进 ref：轮询定时器只建立一次，回调里读 ref 才能始终拿到最新选中项。
-      // 若把 active 放进 load 的依赖，load 会随切换重建、usePolling 却只依赖 refreshMs 不会重排，
-      // 结果是定时器一直跑旧闭包 —— 这正是此前「切换后不发请求」的成因。
-      const activeRef = useRef(active)
-      activeRef.current = active
-      const refreshMsRef = useRef(refreshMs)
-      refreshMsRef.current = refreshMs
+      // 数据层（Issue #1）：P1 只订阅 vmStore；挂载 / 展开 / 保存 prefs 都不发数据请求。
+      // summary 是 prefs 合成视图（显示开关即时生效）；summaryFailed = summary 连续失败 3 次。
+      const store = useVmStore()
+      const summary = store.summary
+      const summaryFailed = storeFailed(store.failures, 'summary')
+      // active 放进模块级 ref：store 每拍按它拼查询串（选卡同步，不是刷新拍）。
+      activeProviderRef.current = active
 
-      const load = useCallback(async () => {
-        lastLoadAt.current = Date.now()
-        setRefreshing(true)
-        try {
-          const data = await getJson(summaryPath(activeRef.current))
-          setSummary(data)
-          setError(false)
-          if (Number.isFinite(data?.refreshMs) && data.refreshMs !== refreshMsRef.current) setRefreshMs(data.refreshMs)
-        } catch {
-          setError(true)
-        } finally {
-          setRefreshing(false)
-        }
-      }, [])
-
-      useEffect(() => {
-        getJson('/prefs').then((prefs) => setRefreshMs(prefs.refreshMs ?? 60000)).catch(() => {})
-      }, [])
-
-      useEffect(() => { load() }, [load])
-      // active 变化时立刻取数（不依赖轮询或投影推送的时序）。
-      // load 本身不再随 active 重建，这里显式监听 active：切换供应商后立即发一次请求。
+      // active 变化时同步一次当前卡（保留原行为）：只调 store.fetchSummary({ active }) 一次，
+      // 不启动定时器、不改周期；首次挂载与启动拍并发同一时刻，不额外计时。
       useEffect(() => {
         if (active === null || active === undefined) return
-        if (Date.now() - lastLoadAt.current < 1500) return
-        void load()
-      }, [active, load])
-      // 展开即刷新：距上次拉取超过 2s 才发，避免开合抖动与 refreshMs 变化引起的重跑
-      useEffect(() => {
-        if (!open) return
-        if (Date.now() - lastLoadAt.current < 2000) return
-        void load()
-      }, [open, load])
-      // 定时轮询兜底：不依赖投影变化，只要可见就按周期取数（与 dsh-quota 同构）。
-      usePolling(load, { refreshMs: Math.min(open ? 10_000 : 30_000, refreshMs) })
+        // 首次挂载：store 的启动拍已经在取 summary，不重复取；此后 active 每次真实变化才同步一次
+        if (lastActiveSyncRef.current === null) { lastActiveSyncRef.current = active; return }
+        if (lastActiveSyncRef.current === active) return
+        lastActiveSyncRef.current = active
+        activeProviderRef.current = active
+        void storeFetchSummary({ active })
+      }, [active])
 
+      /** 手动刷新（P2 刷新位）：store 立即一拍，同样计数。 */
+      const refreshNow = useCallback(() => { void storeRefreshNow() }, [])
+      /** P3「重新检测订阅配额」：POST /providers/refresh 成功后 store 立即一拍。 */
       const refreshSubs = useCallback(async () => {
         try { await fetch(`${API}/providers/refresh`, { method: 'POST', headers: { accept: 'application/json' } }) } catch { /* fall through */ }
-        await load()
-      }, [load])
+        await storeRefreshNow()
+      }, [])
 
       const dismissHint = () => {
         setHint(false)
@@ -1835,13 +2602,10 @@ window.__ModuleLoader__.load({
           clearTimeout(timer)
         }
       }, [open, summary, measurePanel])
+      // 展开 / 收起只切面板，不发数据请求（Issue #1：打开 P2 面板不再取数）。
       const toggle = () => {
         dismissHint()
-        if (!open) {
-          const updatedAt = Number(summary?.updatedAt)
-          if (!Number.isFinite(updatedAt) || Date.now() - updatedAt > STALE_MS) void load()
-          requestAnimationFrame(measurePanel)
-        }
+        if (!open) requestAnimationFrame(measurePanel)
         setOpen((value) => !value)
       }
 
@@ -1884,8 +2648,19 @@ window.__ModuleLoader__.load({
         ].filter(Boolean)
         ariaText = tr('{name}，API 用量，{budget}，今日 {today}{balance}', { name: current.name, budget: hasBudget ? tr('预算已用 {value}', { value: fmtRatio(budget.percent) }) : tr('预算未设置'), today: fmtMoney(current.usage?.todayCost, current.currency), balance: balance === null ? '' : `，${tr('余额 {value}', { value: balance })}` })
       }
+
       const hoverTitle = tr('{name} · {action} Token 看板', { name: current?.name ?? '', action: open ? tr('收起') : tr('展开') })
 
+      // P1 显示开关（REQ-11）：showPill === false → 整块不渲染（不占位）。
+      // 必须放在所有 hooks 之后：提前 return 会跳过后面的 useCallback / useEffect，破坏 hook 顺序。
+      if (summary?.showPill === false) return null
+
+      // summary 连续失败 3 次（Issue #1 失败区）：Pill 文本改为「数据获取失败」，仍可点开 P2。
+      const failedPill = summaryFailed === true
+      const body = failedPill
+        ? [h('span', { key: 'prefix', style: styles.num }, '[Token]'),
+          h('span', { key: 'failed', 'data-testid': 'token-dash-pill-failed', style: styles.pillFailed }, tr('数据获取失败'))]
+        : [h('span', { key: 'prefix', style: styles.num }, prefix), ...bodyNodes]
       return h('div', { style: styles.pillWrap },
         h('style', null, TD_CSS),
         hint && !open ? h('span', { style: styles.hint, role: 'status' }, tr('点击查看 Token 看板')) : null,
@@ -1896,16 +2671,16 @@ window.__ModuleLoader__.load({
           onFocus: () => setHover(true), onBlur: () => setHover(false),
           onKeyDown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle() } },
           role: 'button', tabIndex: 0, 'aria-expanded': open, 'aria-haspopup': 'dialog',
-          'aria-label': tr('Token 看板：{text}', { text: ariaText }), title: hoverTitle,
-        }, h('span', { key: 'prefix', style: styles.num }, prefix), ...bodyNodes,
+          'aria-label': tr('Token 看板：{text}', { text: failedPill ? tr('数据获取失败') : ariaText }), title: hoverTitle,
+        }, ...body,
           h('span', { key: 'chevron', style: styles.chevron },
             h(Icon, { name: 'chevron', size: 12, style: { transform: open ? 'rotate(180deg)' : 'none', transition: 'transform 120ms' } }))),
         open ? h(Panel, {
-          summary, error, refreshing, maxHeight: panelMaxHeight, left: panelShift, active,
-          panelRef, onRefresh: load, onRefreshSubs: refreshSubs, onClose: closePanel,
+          summary, summaryFailed, active,
+          maxHeight: panelMaxHeight, left: panelShift, panelRef,
+          onRefresh: refreshNow, onRefreshSubs: refreshSubs, onClose: closePanel,
         }) : null)
     }
-
     /**
      * P2 标题栏：仅刷新与关闭。
      * 原有一个 ⓘ 提示「支持哪些 API Key」，文案停留在 5 家 provider 的旧表述，
@@ -1916,8 +2691,7 @@ window.__ModuleLoader__.load({
       return h('div', { 'data-testid': 'token-dash-panel-header', style: styles.header },
         h('b', { style: styles.title }, tr('当前模型')),
         h('div', { style: styles.headerActions },
-          // 任一接口失败时，刷新位换成带文字的「重试」：全屏只保留这一个入口，
-          // 表体内不再插入错误条按钮（Issue #4）
+          // 失败（summary 连续 3 次）：刷新位换成带文字的「重试」，全屏只保留这一个入口（Issue #4）。
           failed
             ? h('button', {
               type: 'button', 'data-testid': 'token-dash-retry',
@@ -1929,36 +2703,21 @@ window.__ModuleLoader__.load({
           h(IconButton, { label: tr('关闭'), testid: 'token-dash-close', onClick: onClose }, h(Icon, { name: 'close', size: 13 }))))
     }
 
-    function Panel({ summary, error, refreshing, maxHeight, left = 0, active, panelRef, onRefresh, onClose }) {
+    /** 数据区失败态（Issue #1）：图标 + 「数据获取失败」+ 重试按钮；P2 / P3 共用。 */
+    function FailedData({ onRetry, testid, refreshing = false }) {
+      return h('div', { 'data-testid': testid, role: 'alert', style: styles.errorStrip },
+        h('span', null, tr('数据获取失败')),
+        h('button', { type: 'button', style: styles.button, disabled: refreshing, onClick: onRetry }, tr('重试')))
+    }
+
+    /** P2 浮层：只订阅 store；切 range 只读 store.usage[range]，不发数据请求（Issue #1）。 */
+    function Panel({ summary, summaryFailed, maxHeight, left = 0, active, panelRef, onRefresh, onClose }) {
       const [range, setRange] = useState('today')
-      const [usage, setUsage] = useState(null)
-      const [usageLoading, setUsageLoading] = useState(false)
-      const [usageError, setUsageError] = useState(false)
-      const [panelError, setPanelError] = useState(false)
-
-      const usageSeq = useRef(0)
-      const loadUsage = useCallback(async () => {
-        const seq = ++usageSeq.current
-        setUsageLoading(true)
-        setUsageError(false)
-        try {
-          const data = await getJson(`/usage?range=${encodeURIComponent(range)}`)
-          if (seq !== usageSeq.current) return
-          setUsage(data)
-        } catch {
-          if (seq !== usageSeq.current) return
-          setUsageError(true)
-          // 失败即清空：保留旧数据会让用户把陈旧数字当成当前值（Issue #4）
-          setUsage(null)
-        } finally {
-          if (seq === usageSeq.current) setUsageLoading(false)
-        }
-      }, [range])
-
-      useEffect(() => { loadUsage() }, [loadUsage])
-      // P2 展开期 usage 随轮询自动更新（对齐 P3 看板口径），聊天中不再依赖手动点击
-      usePolling(loadUsage, { refreshMs: Math.min(10_000, Number(summary?.refreshMs) || 60_000) })
-      useEffect(() => { setPanelError(error === true) }, [error])
+      const store = useVmStore()
+      const refreshing = store.refreshing === true
+      const usage = store.usage[range] ?? null
+      const usageFailed = storeFailed(store.failures, `usage:${range}`)
+      const usageLoading = usage === null && !usageFailed
 
       useEffect(() => {
         const onDown = (event) => {
@@ -1978,11 +2737,6 @@ window.__ModuleLoader__.load({
         return () => document.removeEventListener('keydown', onKey)
       }, [onClose])
 
-      const refreshAll = useCallback(async () => {
-        await onRefresh?.()
-        await loadUsage()
-      }, [onRefresh, loadUsage])
-
       const providers = summary?.providers ?? []
       // 与 Pill 同口径：归一化 active 优先，本地直比与记账口径兜底
       const current = providers.find((provider) => provider.id === summary?.activeProviderId)
@@ -1994,18 +2748,21 @@ window.__ModuleLoader__.load({
       const rows = scoped.length > 0 ? scoped : models
       const updated = fmtClock(summary?.updatedAt)
       const stale = Number.isFinite(summary?.updatedAt)
-        && Date.now() - summary.updatedAt > (Number(summary?.refreshMs) || 60000) * 2
+        && Date.now() - summary.updatedAt > (Number(summary?.refreshMs) || DEFAULT_REFRESH_MS) * 2
       // 布局服务可用就显示入口；注册时序可能导致 hasMainPanel 暂时为 false，点击时再判。
       const canOpen = layoutRef !== null
 
       let body
-      if (summary === null) {
-        body = h('div', { style: styles.empty }, panelError ? tr('Token 数据不可用') : tr('Token 数据加载中…'))
+      if (summaryFailed) {
+        // summary 连续 3 次失败：主区显示「数据获取失败」+ 重试（标题栏同步换重试位）
+        body = h(FailedData, { testid: 'token-dash-p2-summary-failed', onRetry: onRefresh, refreshing })
+      } else if (summary === null) {
+        body = h('div', { style: styles.empty }, tr('Token 数据加载中…'))
       } else if (current === undefined) {
         const degraded = summary?.providersDegraded === true
         body = h('div', { style: styles.empty },
           degraded ? tr('供应商探测失败') : tr('未检测到已配置供应商'),
-          degraded ? h('button', { type: 'button', style: styles.button, onClick: refreshAll }, tr('重试')) : null)
+          degraded ? h('button', { type: 'button', style: styles.button, onClick: onRefresh }, tr('重试')) : null)
       } else {
         body = h(React.Fragment, null,
           current.kind === 'subscription'
@@ -2017,9 +2774,11 @@ window.__ModuleLoader__.load({
               value: range, onChange: setRange, label: tr('时间范围'),
               options: RANGES.map(([value, label]) => ({ value, label: tr(label) })),
             })),
-            usage === null && usageLoading
-              ? h('div', { style: styles.empty }, tr('范围数据加载中…'))
-              : h(TokenTable, { rows })),
+            usageFailed
+              ? h(FailedData, { testid: 'token-dash-p2-usage-failed', onRetry: onRefresh, refreshing })
+              : usage === null && usageLoading
+                ? h('div', { style: styles.empty }, tr('范围数据加载中…'))
+                : h(TokenTable, { rows })),
           h('div', { 'data-testid': 'token-dash-p2-footer', style: styles.footer },
             h('span', { 'data-testid': 'token-dash-updated', style: { color: T.weak, fontSize: 12 } },
               updated === null ? '' : tr('更新于 {time}', { time: updated })),
@@ -2037,12 +2796,11 @@ window.__ModuleLoader__.load({
         style: { ...styles.panel, maxHeight, left },
       },
         h(PanelHeader, {
-          onRefresh: refreshAll, refreshing: refreshing || usageLoading, onClose, stale,
-          failed: error || usageError,
+          onRefresh, refreshing, onClose, stale,
+          failed: summaryFailed === true,
         }),
         body)
     }
-
     /** 重置时间标准块：P2 带「重置」，P3 传 suffix='' 只用两段。 */
     function ResetLabel({ ts, suffix = tr('重置'), style }) {
       const text = fmtReset(ts)
@@ -2116,7 +2874,7 @@ window.__ModuleLoader__.load({
      * @param {number} props.labelFontSize 周期标签字号；P1 传 12 让标签与 pill 其余文字同字号，
      *   此时不再使用「锁高 + 上移 0.5px」那套补偿（它只在 P2 的多字号场景下有意义）。不传则沿用旧行为。
      */
-    function SubWindow({ plan, showTime = true, place = 'center', testKey, ringTestId, ringSize = 20, ringStroke = 2.5, labelFontSize }) {
+    function SubWindow({ plan, showTime = true, place = 'center', testKey, ringTestId, ringSize = 20, ringStroke = 2.5, labelFontSize, gap = 4 }) {
       const percent = plan === undefined || plan === null ? null : Number(plan.usedPercent)
       const hasValue = Number.isFinite(percent)
       const parts = hasValue ? resetParts(plan.resetAt) : { relative: null, absolute: null }
@@ -2129,8 +2887,8 @@ window.__ModuleLoader__.load({
           justifySelf: place === 'end' ? 'end' : place === 'start' ? 'start' : 'center',
         },
       },
-        // 第一行：标签 + 环 + 数字，作为整体居中
-        h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 4 } },
+        // 第一行：标签 + 环 + 数字，作为整体居中（gap 可选：P4 紧凑规格传 2，P1 / P2 / P3 不传即 4）
+        h('span', { style: { display: 'inline-flex', alignItems: 'center', gap } },
           // 标签对齐（Issue #8，方案 B + D）：
           // B — 行盒高度锁成圆环直径（按 ringSize 取值，P1 14 / P2 20），
           //     避免行高把标签盒子撑得比环高，align-items 才对得准；
@@ -2149,7 +2907,7 @@ window.__ModuleLoader__.load({
               : { color: T.muted, fontSize: labelFontSize, lineHeight: '16px' },
           }, plan?.key ? windowLabel(plan.key) : '—'),
           h(InlineRing, {
-            percent, state: hasValue ? stateOf(percent, SUB_CRITICAL) : 'empty', size: ringSize, stroke: ringStroke,
+            percent, state: hasValue ? stateOf(percent, SUB_CRITICAL) : 'empty', size: ringSize, stroke: ringStroke, gap,
             // P1：百分比与标签同为 12px / 16px 行盒，且不带 2px 补偿，三者共基线
             fontSize: labelFontSize === undefined ? undefined : 12,
             percentLineHeight: labelFontSize === undefined ? undefined : 16,
@@ -2193,7 +2951,7 @@ window.__ModuleLoader__.load({
           }))))
     }
 
-    /** P3 底部胶囊：三行设置；prefs 由 BoardPage 持有。 */
+    /** P3 底部胶囊：三行设置；prefs 来自 store 视图（BoardPage 传入）。 */
     function SettingsRows({ summary, prefs, onSave, onRefresh, onRefreshSubs }) {
       const [status, setStatus] = useState(null)
       const [subRefreshing, setSubRefreshing] = useState(false)
@@ -2201,6 +2959,9 @@ window.__ModuleLoader__.load({
       const [logMeta, setLogMeta] = useState(null)
       const [importing, setImporting] = useState(false)
       const fileRef = useRef(null)
+      // prefs 在 store 里（启动预取或 PUT 成功写入）：重新渲染时清除旧的失败提示
+      const prefsReady = prefs !== null && prefs !== undefined
+      useEffect(() => { if (prefsReady) setStatus((current) => (current?.error === true ? null : current)) }, [prefsReady])
 
       function flash(text, error = false) {
         setStatus({ text, error })
@@ -2213,11 +2974,16 @@ window.__ModuleLoader__.load({
           setStatus({ text: tr('保存失败：{reason}', { reason: result?.reason ?? 'unknown' }), error: true })
           return null
         }
-        flash(tr('已保存'))
+        flash(patch !== null && patch !== undefined && Object.prototype.hasOwnProperty.call(patch, 'refreshMs') ? tr('已保存，刷新间隔已更新') : tr('已保存'))
         return result.prefs
       }
 
-      const retryPrefs = () => { void onRefresh?.() }
+      // prefs 加载失败重试：重新取一次 /prefs 写入 store（仅此处与启动预取会 GET /prefs）
+      const retryPrefs = () => {
+        // 进入重试：清掉失败态回到「设置加载中…」；失败再回失败态
+        setStatus(null)
+        void reloadPrefs().then((ok) => { if (!ok) setStatus({ text: tr('设置加载失败'), error: true }) })
+      }
 
       async function refreshSubscriptions() {
         setSubRefreshing(true)
@@ -2306,12 +3072,16 @@ window.__ModuleLoader__.load({
         try { await navigator.clipboard.writeText(update.command ?? ''); flash(tr('命令已复制')) } catch { setStatus({ text: tr('复制失败'), error: true }) }
       }
 
-      if (prefs === null) {
+      if (prefs === null || prefs === undefined) {
+        // 启动取 /prefs 失败：显示失败 + 重试（store 不按拍拉 /prefs；重试重新取一次并写入 store）。
+        if (status?.error === true) {
+          return h('div', { 'data-testid': 'token-dash-settings', style: { display: 'grid', gap: 10 } },
+            h('div', { style: styles.empty, 'data-testid': 'token-dash-settings-error', role: 'alert' }, status.text ?? tr('设置加载失败')),
+            h('button', { type: 'button', style: styles.button, onClick: retryPrefs }, tr('重试')))
+        }
         return h('div', { 'data-testid': 'token-dash-settings', style: { display: 'grid', gap: 10 } },
-          h('div', { style: styles.empty }, status?.text ?? tr('设置加载中…')),
-          status?.error === true ? h('button', { type: 'button', style: styles.button, onClick: retryPrefs }, tr('重试')) : null)
+          h('div', { style: styles.empty }, tr('设置加载中…')))
       }
-
       const version = summary?.version ?? ''
       const catalog = summary?.catalog
 
@@ -2324,29 +3094,40 @@ window.__ModuleLoader__.load({
 
 
       const statusText = update.text ?? status?.text ?? ''
+      // 「显示」行三个开关（REQ-11）：输入框 Pill / 侧栏额度块 / 账户余额；前两个至少开一个（REQ-12）
+      const showPill = prefs.showPill !== false
+      const showSidebarQuota = prefs.showSidebarQuota !== false
       return h('div', { 'data-testid': 'token-dash-settings', style: { display: 'grid', minWidth: 0 } },
-        h('div', {
-          'data-testid': 'token-dash-settings-row-1',
-          style: { ...styles.settingsRow, ...styles.settingsRowRefresh },
-        },
-          h('div', {
-            'data-testid': 'token-dash-settings-refresh-left',
-            style: { ...styles.settingsGroup, ...styles.settingsGroupLeft },
-          },
-            h('span', { style: styles.settingsLabel }, tr('刷新间隔')),
-            h('div', {
-              'data-testid': 'token-dash-refresh-segment',
-              style: { width: 168, flex: '0 1 168px', minWidth: 0 },
-            }, h(Segmented, {
-              value: prefs.refreshMs, onChange: (ms) => savePrefs({ refreshMs: ms }), label: tr('刷新间隔'),
-              kind: 'radiogroup', options: REFRESH_OPTIONS.map(([value, label]) => ({ value, label: tr(label) })),
-            }))),
-          h('div', {
-            'data-testid': 'token-dash-settings-refresh-right',
-            style: { ...styles.settingsGroup, ...styles.settingsGroupRight },
-          },
-            h('span', { style: styles.settingsLabel }, tr('账户余额')),
-            h(Toggle, { checked: prefs.showBalance, label: tr('账户余额'), onChange: (next) => savePrefs({ showBalance: next }) }))),
+        h('div', { 'data-testid': 'token-dash-settings-row-1', style: styles.settingsRow },
+          h('span', { style: styles.settingsLabel }, tr('刷新间隔')),
+          h('div', { 'data-testid': 'token-dash-refresh-segment', style: { width: 168, flex: '0 1 168px', minWidth: 0 } }, h(Segmented, {
+            value: prefs.refreshMs, onChange: (ms) => savePrefs({ refreshMs: ms }), label: tr('刷新间隔'),
+            kind: 'radiogroup', options: REFRESH_OPTIONS.map(([value, label]) => ({ value, label: tr(label) })),
+          }))),
+        h('div', { 'data-testid': 'token-dash-settings-row-display', style: styles.settingsRow },
+          h('span', { style: styles.settingsLabel }, tr('显示')),
+          h('div', { 'data-testid': 'token-dash-settings-display', style: styles.settingsDisplayCell },
+            h('span', { 'data-testid': 'token-dash-display-pill', style: styles.settingsDisplayItem },
+              h('span', { style: showPill ? undefined : { color: T.weak } }, tr('输入框 Pill')),
+              h(Toggle, {
+                checked: showPill, label: tr('输入框 Pill'), testid: 'token-dash-toggle-pill',
+                disabled: !showSidebarQuota, onChange: (next) => savePrefs({ showPill: next }),
+              })),
+            h('span', { 'data-testid': 'token-dash-display-sidebar', style: styles.settingsDisplayItem },
+              h('span', { style: showSidebarQuota ? undefined : { color: T.weak } }, tr('侧栏额度块')),
+              h(Toggle, {
+                checked: showSidebarQuota, label: tr('侧栏额度块'), testid: 'token-dash-toggle-sidebar-quota',
+                disabled: !showPill, onChange: (next) => savePrefs({ showSidebarQuota: next }),
+              })),
+            h('span', { 'data-testid': 'token-dash-display-balance', style: styles.settingsDisplayItem },
+              h('span', { style: prefs.showBalance ? undefined : { color: T.weak } }, tr('账户余额')),
+              h(Toggle, {
+                checked: prefs.showBalance, label: tr('账户余额'), testid: 'token-dash-toggle-balance',
+                onChange: (next) => savePrefs({ showBalance: next }),
+              })))),
+        !showPill || !showSidebarQuota
+          ? h('div', { 'data-testid': 'token-dash-settings-display-hint', role: 'status', style: styles.settingsDisplayHint }, tr('至少保留一个'))
+          : null,
         h('div', { 'data-testid': 'token-dash-settings-row-2', style: styles.settingsRow },
           h('span', { style: styles.settingsLabel }, tr('日志')),
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 } },
@@ -2588,23 +3369,6 @@ window.__ModuleLoader__.load({
         }))
     }
 
-    /** 预算保存后就地重算 budget，避免等下一轮轮询。 */
-    function mergeBudgets(summary, prefs) {
-      const providers = (summary?.providers ?? []).map((provider) => {
-        const entry = prefs?.budgets?.[provider.id]
-        if (entry === undefined) return provider
-        const amount = Number(entry.amount) || 0
-        const used = Number(provider.budget?.used ?? provider.usage?.monthCost ?? 0)
-        const percent = amount > 0 ? Math.min(9.99, used / amount) : 0
-        const state = amount <= 0 ? 'unset' : percent >= 1 ? 'over' : percent >= 0.8 ? 'warn' : 'ok'
-        return {
-          ...provider,
-          budget: { ...(provider.budget ?? {}), amount, used, remaining: Math.max(0, amount - used), percent, state, currency: provider.currency },
-        }
-      })
-      return { ...summary, providers }
-    }
-
     const openBoardPage = () => {
       try {
         const layout = layoutRef ?? (typeof ctxRef?.get === 'function' ? ctxRef.get('layout') : null)
@@ -2625,77 +3389,38 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M4 19V9' }), h('path', { d: 'M10 19V5' }), h('path', { d: 'M16 19v-6' }), h('path', { d: 'M2 19h20' })))
     }
 
-    /** P3 整页：自取数 + 两表 + 两格卡与明细 + 底部设置胶囊。 */
+    /** P3 整页：只订阅 vmStore（Issue #1）；挂载 / 打开看板 / 切 range / 保存 prefs 都不发数据请求。 */
     function BoardPage(props) {
       const active = useActiveProvider(props)
-      const [summary, setSummary] = useState(null)
-      const [usage, setUsage] = useState(null)
-      const [prefs, setPrefs] = useState(null)
       const [range, setRange] = useState('all')
       const [metric, setMetric] = useState('tokens')
-      const [refreshing, setRefreshing] = useState(false)
-      const [error, setError] = useState(false)
-      const [usageError, setUsageError] = useState(false)
-      const prefsRef = useRef(null)
-      prefsRef.current = prefs
-
-      const loadSummary = useCallback(async () => {
-        try {
-          const data = await getJson(summaryPath(active))
-          setSummary(data)
-          setError(false)
-        } catch {
-          setError(true)
-          reportClientLog('board', 'fetch.error', { path: 'summary' })
-        }
-      }, [active])
-
-      const loadPrefs = useCallback(async () => {
-        try { const loaded = await getJson('/prefs'); updatePrefsCache = loaded; setPrefs(loaded) } catch { /* keep previous */ }
-      }, [])
-
-      const loadUsage = useCallback(async () => {
-        try {
-          const data = await getJson(`/usage?range=${encodeURIComponent(range)}`)
-          setUsage(data)
-          setUsageError(false)
-        } catch {
-          setUsageError(true)
-          reportClientLog('board', 'fetch.error', { path: 'usage' })
-        }
-      }, [range])
-
-      const refresh = useCallback(async () => {
-        setRefreshing(true)
-        try {
-          await Promise.all([loadSummary(), loadPrefs(), loadUsage()])
-        } finally {
-          setRefreshing(false)
-        }
-      }, [loadSummary, loadPrefs, loadUsage])
-
-      useEffect(() => { void refresh() }, [refresh])
-      // 看板常驻，轮询周期取 min(10s, refreshMs)；费用与明细来自 /usage，必须一起刷
-      usePolling(() => { void loadSummary(); void loadUsage() }, { refreshMs: Math.min(10_000, Number(summary?.refreshMs) || 60000) })
+      // 数据层：summary 为 prefs 合成视图；usage[range] 直接读 store；失败按源计数判断
+      const store = useVmStore()
+      const summary = store.summary
+      const prefs = store.prefs
+      const usage = store.usage[range] ?? null
+      const refreshing = store.refreshing === true
+      const summaryFailed = storeFailed(store.failures, 'summary')
+      const usageFailed = storeFailed(store.failures, `usage:${range}`)
+      const usageLoading = usage === null && !usageFailed
 
       const savePrefs = useCallback(async (patch) => {
-        if (prefsRef.current === null) return { ok: false, reason: 'not-ready' }
+        const base = storeGetPrefs()
+        if (base === null || base === undefined) return { ok: false, reason: 'not-ready' }
         try {
-          const saved = await putPrefs({ ...prefsRef.current, ...patch })
-          prefsRef.current = saved
-          updatePrefsCache = saved
-          setPrefs(saved)
-          setSummary((current) => (current === null ? current : mergeBudgets(current, saved)))
+          // putPrefs 成功后 store 更新 prefs 并合成 summary 视图（预算重算），P1–P4 立即重渲染；不发数据请求。
+          const saved = await putPrefs({ ...base, ...patch })
           return { ok: true, prefs: saved }
         } catch (error) {
           return { ok: false, reason: error.message }
         }
       }, [])
 
+      // 「重新检测订阅配额」：POST /providers/refresh 成功后 store 立即一拍（Issue #1）
       const refreshSubs = useCallback(async () => {
         try { await fetch(`${API}/providers/refresh`, { method: 'POST', headers: { accept: 'application/json' } }) } catch { /* ignore */ }
-        await refresh()
-      }, [refresh])
+        await storeRefreshNow()
+      }, [])
 
       const providers = summary?.providers ?? []
       const api = providers.filter((provider) => provider.kind === 'api')
@@ -2703,19 +3428,18 @@ window.__ModuleLoader__.load({
       const models = Array.isArray(usage?.models) ? usage.models : []
       const updated = fmtClock(summary?.updatedAt)
       const degraded = summary?.providersDegraded === true
-      // 无数据时只给一行加载提示，避免重挂载后长时间空白（REQ-07）
-      if (summary === null) {
+      // 从未成功且未满 3 次失败：保持加载态（Issue #1）
+      if (summary === null && !summaryFailed) {
         return h('div', { 'data-testid': 'token-dash-board-loading', style: styles.empty }, tr('数据加载中'))
       }
       const emptyAll = summary !== null && api.length === 0 && subscriptions.length === 0
       // 空态快照：确认「空白」到底是走了空态分支还是渲染异常
-      if (api.length + subscriptions.length === 0) {
+      if (!summaryFailed && api.length + subscriptions.length === 0) {
         reportClientLog('board', 'render.empty', {
           api: api.length, subscriptions: subscriptions.length,
           degraded, emptyAll, hasSummary: summary !== null,
         })
       }
-
       return h(BoardBoundary, null, h('div', { 'data-testid': 'token-dash-board-scroll', style: styles.boardScroll },
         h('div', { 'data-testid': 'token-dash-board', style: styles.board },
         h('style', null, TD_CSS),
@@ -2733,15 +3457,14 @@ window.__ModuleLoader__.load({
               type: 'button', 'data-testid': 'token-dash-board-head-refresh',
               'aria-label': tr('刷新'), title: tr('刷新'), disabled: refreshing,
               style: { ...styles.boardAction, cursor: refreshing ? 'default' : 'pointer', opacity: refreshing ? 0.6 : 1 },
-              onClick: () => { void refresh() },
+              onClick: () => { void storeRefreshNow() },
             }, h(Icon, { name: refreshing ? 'loader' : 'refresh', size: 13 })))),
-        error ? h('div', { style: styles.errorStrip, role: 'alert' },
-          h('span', null, tr('刷新失败，保留上次数据')),
-          h('button', { type: 'button', style: styles.button, onClick: () => { void refresh() } }, tr('重试'))) : null,
-        api.length > 0 ? h('section', { style: styles.boardSection },
+        // summary 连续失败 3 次：API 与订阅区显示「数据获取失败」+ 重试；旧快照仍留着，成功后自动恢复
+        summaryFailed ? h(FailedData, { testid: 'token-dash-board-summary-failed', onRetry: () => { void storeRefreshNow() }, refreshing }) : null,
+        !summaryFailed && api.length > 0 ? h('section', { style: styles.boardSection },
           h('div', { style: styles.boardSectionHead }, h('b', { style: styles.sectionTitle }, tr('API 用量（按供应商）'))),
           h(BudgetTable, { providers: api, prefs, onSave: savePrefs })) : null,
-        subscriptions.length > 0 ? h('section', { style: styles.boardSection },
+        !summaryFailed && subscriptions.length > 0 ? h('section', { style: styles.boardSection },
           h('div', { style: styles.boardSectionHead },
             h('b', { style: styles.sectionTitle }, tr('订阅套餐（按供应商）')),
             h(IconButton, {
@@ -2749,9 +3472,9 @@ window.__ModuleLoader__.load({
               disabled: refreshing, onClick: () => { void refreshSubs() },
             }, h(Icon, { name: refreshing ? 'loader' : 'refresh', size: 13 }))),
           h(QuotaTable, { providers: subscriptions, prefs, onSave: savePrefs })) : null,
-        emptyAll ? h('div', { 'data-testid': 'token-dash-board-empty', style: styles.cardBox },
+        emptyAll && !summaryFailed ? h('div', { 'data-testid': 'token-dash-board-empty', style: styles.cardBox },
           h('div', { style: styles.empty }, degraded ? tr('供应商探测失败') : tr('未检测到已配置供应商')),
-          degraded ? h('button', { type: 'button', style: styles.button, onClick: () => { void refresh() } }, tr('重试')) : null) : null,
+          degraded ? h('button', { type: 'button', style: styles.button, onClick: () => { void storeRefreshNow() } }, tr('重试')) : null) : null,
         h('section', { style: styles.boardSection },
           h('div', { style: styles.boardSectionHead }, h('b', { style: styles.sectionTitle }, tr('范围与明细'))),
           h('div', { style: styles.rangeBox },
@@ -2762,19 +3485,21 @@ window.__ModuleLoader__.load({
               })),
               h('span', { style: styles.rangeMeta },
                 `${tr('共 {n} 个模型', { n: models.length })}${updated === null ? '' : ` · ${tr('更新于 {time}', { time: updated })}`}`)),
-            usageError ? h('div', { style: styles.errorStrip, role: 'alert' },
-              h('span', null, tr('范围数据加载失败')),
-              h('button', { type: 'button', style: styles.button, onClick: () => { void loadUsage() } }, tr('重试'))) : null,
-            h(RangeCards, { usage, metric, onMetricChange: setMetric }),
-            h(TrendChart, { series: usage?.series, metric, grain: usage?.grain, onMetricChange: setMetric }),
-            // 明细表独立分区标题：柱状图与表格之间需要视觉断点，否则只有一条 1px 线难以区分
-            h('div', { style: styles.detailHead },
-              h('b', { 'data-testid': 'token-dash-detail-title', style: styles.sectionTitle }, tr('模型明细')),
-              h('span', { style: styles.detailHint }, tr('范围按当前时间范围统计'))),
-            h('div', { style: styles.detailWrap }, h(DetailTable, {
-              rows: models,
-              providerNames: Object.fromEntries(providers.map((provider) => [provider.id, provider.name])),
-            })))),
+            // usage:<range> 连续失败 3 次：四格 / 趋势 / 明细统一显示「数据获取失败」+ 重试；
+            // 旧快照仍保留在 store.usage[range]，成功后自动恢复（Issue #1）。
+            usageFailed
+              ? h(FailedData, { testid: 'token-dash-board-usage-failed', onRetry: () => { void storeRefreshNow() }, refreshing })
+              : h(React.Fragment, null,
+                h(RangeCards, { usage, metric, onMetricChange: setMetric }),
+                h(TrendChart, { series: usage?.series, metric, grain: usage?.grain, onMetricChange: setMetric }),
+                // 明细表独立分区标题：柱状图与表格之间需要视觉断点，否则只有一条 1px 线难以区分
+                h('div', { style: styles.detailHead },
+                  h('b', { 'data-testid': 'token-dash-detail-title', style: styles.sectionTitle }, tr('模型明细')),
+                  h('span', { style: styles.detailHint }, tr('范围按当前时间范围统计'))),
+                h('div', { style: styles.detailWrap }, h(DetailTable, {
+                  rows: models,
+                  providerNames: Object.fromEntries(providers.map((provider) => [provider.id, provider.name])),
+                }))))),
         h('section', { style: styles.boardSection },
           h('div', { style: styles.boardSectionHead },
             h('div', { style: styles.settingsHead },
@@ -2787,7 +3512,7 @@ window.__ModuleLoader__.load({
                 style: styles.settingsHint,
               }, tr('语言跟随DSH设置；当前仅中文/English，其他语言回退英文')))),
           h('div', { 'data-testid': 'token-dash-settings-capsule', style: styles.capsule },
-            h(SettingsRows, { summary, prefs, onSave: savePrefs, onRefresh: refresh, onRefreshSubs: refreshSubs }))))))
+            h(SettingsRows, { summary, prefs, onSave: savePrefs, onRefresh: () => { void storeRefreshNow() }, onRefreshSubs: refreshSubs }))))))
     }
 
     return {
@@ -2846,6 +3571,10 @@ window.__ModuleLoader__.load({
             }
           }, 'update:startup')
         }
+        // 启动 vmStore（Issue #1）：立即一拍（summary + 4×usage）+ 启动预取 prefs + 起计时；重复 apply 不重复启动。
+        // 走 effect 以便插件卸载 / HMR 时停表并解绑可见性监听；无 effect 的环境直接启动。
+        if (typeof ctx.effect === 'function') ctx.effect?.(() => { storeStart(); return () => { storeStop() } }, 'store:vm')
+        else storeStart()
         ctxRef = typeof ctx === 'object' ? ctx : null
         try {
           layoutRef = typeof ctx.get === 'function' ? ctx.get('layout') ?? null : ctx.layout ?? null
@@ -2865,6 +3594,10 @@ window.__ModuleLoader__.load({
         slots.inject('conversation.composer.dock', () => {
           reportMount('conversation.composer.dock')
           return slots.register({ name: 'conversation.composer.dock', id: 'token-dash-input', order: 10 }, LocaleRoot)
+        })
+        slots.inject('sidebar.footer.action', () => {
+          reportMount('sidebar.footer.action')
+          return slots.register({ name: 'sidebar.footer.action', id: 'token-dash-subscriptions', order: 20 }, SubscriptionFooter)
         })
         slots.inject('main', () => {
           reportMount('main')

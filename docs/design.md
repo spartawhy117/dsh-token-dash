@@ -7,6 +7,8 @@
 
 | 版本 | 日期 | 主要变更 |
 |---|---|---|
+| v3.21 | 2026-12-18 | 统一取数与刷新节奏（Issue #1）：P1–P4 共用客户端 `vmStore`，唯一 timer = `prefs.refreshMs`，打开入口 / 切 range / 保存 prefs 不再发数据请求；宿主按 `refreshMs` 到期同步 force 探测 + 启动全量刷新（`startup.refresh`），`/usage` 不触发探测；按源连续失败 3 次才显示「数据获取失败」；prefs 保存后本地合成 summary 即时生效 |
+| v3.20 | 2026-12-18 | P4 v2 续作：P4 由纯展示改为可点击触发器 + 「显示控制」浮层（内容分段 / 开关 / 全量看板跳转），新增 API 行（今日 + 余额）、订阅行紧凑规格（环 10/1.5）与三家缩写码（OC / CC / OR）、高度守卫；prefs 新增 `showPill` / `showSidebarQuota` / `sidebarQuotaMode`，P3 设置胶囊新增「显示」行；P1 与 P4 共享一次 `/summary` 请求 |
 | v3.19 | 2026-12-18 | 后端口径收口：OpenRouter key 附属字段与 `/credits` 401/403/解析失败语义、Command Code 币种与订阅视图边界、自定义 API 余额源与模块清单 |
 | v3.18 | 2026-12-18 | GLM v3 `CREDIT_LIMIT` 与 credit 已用算法；Command Code 改 USD、`windowLimits` used/cap 与 credits 三池；OpenRouter `/api/v1/key` 与可选 `OPENROUTER_MANAGEMENT_API_KEY`，余额不再钳 0 |
 | v3.17 | 2026-12-05 | 接入 MiniMax（9 家）：区域自动识别（双区域探测 + 进程内 pin + 手动覆盖）、`sk-api-` 按量余额、订阅卡区域徽标；`ProviderSnapshot` 新增只读 `region` / `regions` / `manualMiss`，prefs 新增 `providerRegion` |
@@ -142,48 +144,50 @@ flowchart TD
 
 **关键结论**：模型名来自宿主事件，**不从 API KEY 解析**；插件不请求模型、不数 token。这是自建 provider（如 `tencent`）零配置即可计价的原因。
 
-## 刷新链路与选卡口径（v3.16）
+## 刷新链路与选卡口径（v3.21 Issue #1）
 
-链路 B 的读取侧：**用户改一个东西，界面多久能看到**。三个入口共用一条取数链，延迟来自不同层叠加；选卡口径决定「看到的是谁的卡」。
+链路 B 的读取侧：**用户改一个东西，界面多久能看到**。P1–P4 共用 **一个客户端 `vmStore`** 与 **一个周期 = prefs.refreshMs**（30s / 1min / 5min）；选卡口径决定「看到的是谁的卡」。
 
-| 入口 | 轮询 | 关键约束 |
+| 入口 | 刷新调度 | 关键约束 |
 |---|---|---|
-| P1 收起 | 30s | 用户不看时可放宽 |
-| P1 / P2 展开 | 10s + 手动刷新 | 需及时反映余额与配额 |
-| P2 范围用量 | 随面板 10s | 只拉当前 range |
+| P1 / P2 / P3 / P4 | 共同订阅 `vmStore`；唯一 timer 按 `prefs.refreshMs` | 打开面板 / 看板 / 浮层、切 range、保存 prefs 均不触发数据请求 |
+| 每拍 | 先 `GET /summary?active=…`，成功后并发 4 个 `GET /usage?range=` | 链式 `setTimeout`（不重叠）；页面隐藏停表，恢复可见未满周期不补拍 |
+| 启动 | 宿主 ready 后全量 force 探测一次（`startup.refresh`）；客户端 `vmStore.start()` 立即一拍 + 一次 `/prefs` | 首拉与启动探测经 single-flight 合并 |
+| 手动刷新 | P2 刷新位 / P3 刷新 / 错误重试 → `store.refreshNow()`；P3「重新检测订阅配额」→ `POST /providers/refresh` 后刷新 | 同样计入失败次数；`refreshing` 由 store 统一提供 |
+| 选卡同步 | active 变化时 `fetchSummary({ active })` 一次 | 不是刷新拍：不设计时器、失败不计数 |
 
-### 取数：stale-while-revalidate
+**失败语义**：store 按 `summary` 与各 `usage:<range>` 维护连续失败次数（每拍每源最多 +1，成功清零），`providersDegraded === true` 计失败；<3 次保留上次快照继续显示，**≥3 次**相关数据区显示「数据获取失败」+ 重试；单个 provider 探测失败仍由宿主沿用旧快照并标 `stale` → 「数据待更新」徽标。
 
-**改动前**：缓存过期即同步等探测，任一请求都排这一轮探测之后（实测 6 个请求同毫秒返回，等 9.6s）。
+**prefs 即时生效**：`putPrefs` 成功后 store 更新 `prefs` 并本地合成 summary 视图（显示键 + 预算），P1–P4 立即重渲染、不发数据请求。
 
-**改动后**：过期先回旧数据，探测转后台。
+### 取数：按 refreshMs 到期同步探测
+
+宿主探测门卫按最近一轮探测**开始**时间 + `refreshMs`（提前 10%）判到期；到期时 `/summary` 同步 await 一次 force 探测（绕过源 `until`，保留 in-flight 合并与失败沿用旧快照 + `_stale`）。`/usage` 不触发探测，只读缓存（冷启动未 bootstrap 时兜底等待一次）。
 
 ```mermaid
 sequenceDiagram
-  participant UI as client
+  participant UI as client vmStore
   participant RT as index
   participant AD as adapters
   participant SVC as 宿主服务
-  UI->>RT: GET /summary 或 /usage
-  alt 缓存新鲜
-    RT-->>UI: 立即返回
-  else 已启动过（非冷启动）
-    RT-->>UI: 立即返回旧快照（可带 stale）
-    RT->>AD: 后台探测（单在途去重）
-    AD->>SVC: 凭据 / 余额（5s 超时）
-    SVC-->>AD: 超时 → host-timeout
-    AD->>AD: 失败沿用旧快照 + _stale，10s 重试
-  else 冷启动首轮
-    RT->>AD: 同步等待（避免空面板）
-    AD-->>RT: 完成后返回
+  UI->>RT: GET /summary?active=…（一拍开始）
+  alt 未到拍点
+    RT-->>UI: 直接构建 VM 返回
+  else 已到拍点（或冷启动）
+    RT->>AD: refreshProviderCache(force)（single-flight）
+    AD->>SVC: 凭据 / 余额（5s host 超时）
+    SVC-->>AD: 超时 → host-timeout / 失败沿用旧快照 + _stale
+    AD-->>RT: 探测结果
+    RT-->>UI: 返回新 VM（失败项带 stale）
   end
-  Note over AD: 探测结果下一轮请求生效
+  UI->>RT: GET /usage ×4（不触发探测，读宿主缓存）
+  RT-->>UI: UsageVM
 ```
 
-要点：**接口响应时间与探测耗时解耦**；宿主调用有 5s 上界；失败不清空卡片。
+要点：周期由 `refreshMs` 决定（不再有固定 5s 门卫 / 30s / 10s 上限）；宿主调用仍有 5s 上界；失败不清空卡片。
 
-- **去重**：单在途 promise，并发请求共用同一次等待。
-- **失败不清快照**：探测 null/异常且有旧值 → 沿用 + `_stale`，10s 重试；无旧值才落 `:none` / `:error`。
+- **去重**：单在途 promise，并发请求共用同一次等待；`force` 忽略源 `until` 仍复用 in-flight。
+- **失败不清快照**：探测 null/异常且有旧值 → 沿用 + `_stale`；无旧值才落 `:none` / `:error`。
 
 ### 选卡：服务端归一化后回显
 
@@ -221,7 +225,7 @@ flowchart TD
 
 - **三层归属**：`message.source`（权威）→ 会话归因状态（回退：`request/header` 优先，`model/selection` 次之）→ 模型名前缀（视图兜底）；第三层只在 VM 归因，不改 `daily.json`。回退命中时记录带 `attribution='fallback'`，实时入账落 `collect.usage.attr-fallback`（`provider` / `model` / `from`），`backfill` 汇总 `fallbacks` 计数——跨模型会话是否串行归因可直接由日志判定。
 - **去重**：`ingest` 按 `event.seq` + `watermarks` 幂等；`backfill` 与实时共用同一 `ingest`。
-- **缓存**：`readProviders` 按源缓存（成功 60s / 失败 10s / in-flight 复用），`429` 按 `Retry-After` 退避；读取侧的 5s 判定与后台探测见 §刷新链路与选卡口径。
+- **缓存**：`readProviders` 按源缓存（成功 60s / 失败 10s / in-flight 复用），`429` 按 `Retry-After` 退避；探测拍点按 `prefs.refreshMs`（force 忽略源 `until`）见 §刷新链路与选卡口径。
 - **不重算**：`buildSummary` 的 `cost` 全部来自 `daily.json`；快照只提供 `balance` / `windows` / `currency` / `kind`，**不参与金额计算**。
 - **冷启动**：`backfill` 与实时 ingest 以 `pricingReady`（≤5s）为计价基线，超时降级并记 `pricing.ready`。
 
@@ -253,6 +257,7 @@ SummaryVM（core → client 的唯一 DTO）
   providers[] / breakdown.models[] / today / month / cost / apiTotals
   currentProviderId / activeProviderId / pricingLinks[] / version / refreshMs
   providers[].currencySource / providers[].stale
+  showPill? / showSidebarQuota? / sidebarQuotaMode?（prefs 透传，与 showBalance 同款）
 ```
 
 - **Adapters**：外部请求、解析、错误分类；出口经 `toSnapshot` 归一，不把 `plans` / `_error` 带进 VM。
@@ -261,6 +266,7 @@ SummaryVM（core → client 的唯一 DTO）
 - **响应当前选择**：slot 的 `useProjection(key)` 是宿主提供的**响应式订阅**（`ProjectionValueStore.faceOf`），`modelSelection` 变化会触发重渲染——无需另建订阅通道，但**必须自己消费 `active`**，否则退回记账口径。
 - **页面入口**：P3 走宿主全局面板——`slots.inject('main')` 注册整页，`sidebar.panellist` 注册同 `id` 侧栏行。
 - **P1 槽位**：只挂 `conversation.composer.dock`；不占 `conversation.hero.agentPreset`。
+- **P4 槽位**：挂 `sidebar.footer.action` 取 `wide`，用固定定位贴在 Remote 行上方；入口判定顺序 `wide → showSidebarQuota → 按 sidebarQuotaMode 过滤后的行数`，不满足即返回 null。块按 `sidebarQuotaMode` 渲染全部 `kind === 'subscription'` 的订阅行（每行短名 + 1–3 个 P1 窗口）与全部 `kind === 'api'` 的 API 行（短名 + 今日 + 余额，不画环）；块 `max-height: 45vh` + 内部纵向滚动。整块是可点击触发器（`role=button` / `tabIndex=0` / `aria-expanded`），点击在块上方弹出「显示控制」浮层（「内容」分段 全部 / 仅订阅 / 仅 API、开关「输入框 Pill」与「侧栏额度块」、互斥提示「至少保留一个」、整行按钮「全量看板」跳 P3）。**浮层只写 prefs、不承载数据**：保存走 `PUT /prefs`（写 `showPill` / `showSidebarQuota` / `sidebarQuotaMode`），成功后 `emitPrefs` 让 P1 / P4 立即重取 `/summary`，失败回滚；浮层本身不读、不拼任何数据。不占用 footer 横向行、不改宿主样式。
 
 ## Provider 源表（v3.4）
 
@@ -352,7 +358,8 @@ docs/            本目录
 | 文本 | `PercentValue` | 数值 → 百分比文本 |
 | 组合 | `InlineRing` | 环 + 右侧数字（P1 / P2） |
 | 组合 | `QuotaGauge` | 环心标签 + 三行辅助（P3） |
-| 页面 | `Pill` / `Panel` / `BoardPage` | 布局、取数、交互 |
+| 页面 | `Pill` / `Panel` / `BoardPage` | 布局、交互；数据只读 `vmStore`（Issue #1） |
+| 展示 | `SubscriptionFooter` | 侧栏底部订阅块（可点击触发器）：只读共享 `vmStore` 的 `SummaryVM` 与 prefs 合成视图（与 `Pill` / `Panel` / `BoardPage` 同源，唯一 timer = `prefs.refreshMs`，挂载 / 展开 / 保存 prefs 均不发数据请求，Issue #1）；订阅行复用 `SubWindow` 并传紧凑规格（环 `ringSize: 10` / `ringStroke: 1.5` / `gap: 2`，窗口组 gap 2、分隔符两侧 margin 1px、名称↔窗口组 column-gap 3，P1 保持 14/2 与 gap 4）；名称经 `quotaDisplayName` 查三家缩写码 `OC` / `CC` / `OR`（`client.js` 的 `PROVIDER_SHORT`，按 `provider.id` 查，未命中回退 `subscriptionDisplayName`，`title` 与块级 `aria-label` 仍用 VM 全名）；`SubscriptionFooterApiRow` 渲染 API 行（今日 + 余额，余额开关关闭 / 余额为空时不渲染该段）；按 `sidebarQuotaMode` 过滤（被过滤的一类整类不渲染，过滤后再判行数 > 0）；`DisplayControlPopover` 浮层只读写 prefs、不承载数据；`display: contents` marker 找 `[data-slot="sidebar.footer.action"]` 的父级 rect 后 fixed 定位 |
 
 公共函数 `stateOf` / `percentText` 三页共用；视觉契约见 [`ui-design.md`](ui-design.md)。
 
@@ -369,8 +376,8 @@ docs/            本目录
 | pricing | override、选表、峰谷、置信度 | **凭据** / 厂商识别 |
 | backup | 导出构建、导入校验 | IO / 渲染 |
 | store | 文件读写与原子性 | 业务逻辑 |
-| client | 渲染与交互 | 业务计算 / 硬编码 provider |
-| index | 路由、探测调度（stale-while-revalidate） | VM 计算 / 解析凭据 |
+| client | 渲染与交互；`vmStore` 统一取数（唯一 timer、失败计数、prefs 合成） | 业务计算 / 硬编码 provider |
+| index | 路由、探测调度（按 `refreshMs` 到期同步 force 探测 / 启动全量刷新） | VM 计算 / 解析凭据 |
 
 > **凭据边界**：只有 `adapters` 经 `ctx.credentials.resolve` 取 Key，且仅用于链路 B。链路 A 全程零凭据——这是自建 provider 零配置可计价的前提。
 
@@ -380,7 +387,7 @@ docs/            本目录
 - **模块**：`boot / slot / pricing / collect / vm / provider / update / diag / route / data` + `adapter.*`（deepseek / glm / kimi / openrouter / qwen / opencode / commandcode / ollama / minimax / balance）。`adapter.balance` 只记自定义 Sub2API 余额探测（`probe` / `skip`）。
 - **事件**：`adapter.*` 的 `quota.ok / quota.fail / quota.parse / credits.ok / credits.error / balance.ok / balance.error / detect.fail`；`provider.slow / cache.state / kind.stamp`；`route.forbidden`；`collect.usage.attr-fallback`（归属回退，带 `from`）。
 - **错误分类**：`errorKind`（http / timeout / network / parse / **host-timeout**）+ `httpStatus`；`host-timeout` 指宿主服务调用超 5000ms。
-- **归因**：`provider.slow` 带 `slowest`；`vm build/usage` 带 `probe` 模式（`fresh` / `bootstrap` / `background`）。
+- **归因**：`provider.slow` 带 `slowest`；`vm build/usage` 带 `probe` 模式（`fresh` / `bootstrap` / `refreshed`，`/usage` 为 `fresh` 或冷启动 `bootstrap`）；启动探测记 `provider.startup.refresh`。
 - **脱敏**：不记 Key / orgId / 对话内容 / 响应体。
 
 ## 关键设计决策（摘要）
@@ -392,7 +399,7 @@ docs/            本目录
 5. **只读本地数据**：不统计标题生成、不发起计费请求、凭据不落盘。
 6. **Provider 边界收口**：adapter→Snapshot、VM→SummaryVM、UI 只消费 VM；provider 差异不扩散。
 7. **不做 provider 插件系统**：单文件源表 + 四个可选钩子，避免过度抽象。
-8. **配置面收口**：`prefs` = `budgets` / `billingModes` / `refreshMs` / `showBalance` / `priceOverrides` / `providerCurrency`。
+8. **配置面收口**：`prefs` = `budgets` / `billingModes` / `refreshMs` / `showBalance` / `priceOverrides` / `providerCurrency` / `providerRegion` / `showPill` / `showSidebarQuota` / `sidebarQuotaMode`。`showPill` / `showSidebarQuota` 默认 `true`，两者皆 `false` 时归一为 `showPill = true`（`loadPrefs` / `normalizePrefs` 两层兜底）；`sidebarQuotaMode` 默认 `all`，只接受 `all` / `subscription` / `api`，非法值回落 `all`。
 9. **整页入口走宿主管局面板**：`main` + `sidebar.panellist` 同 key 注册，浮层只留当前模型。
 10. **仓库入口是静态链接**：不请求 `/repo`、不展示 star。
 11. **取数收敛成源表**：新增家只加表行与解析钩子，`adapters.js` 不新增 provider if 分支。
@@ -403,5 +410,6 @@ docs/            本目录
 16. **两条独立链路**：算钱链零凭据，查余额链唯一用 Key；只在 `provider` 字符串上交叉（见 §两条独立链路）。
 17. **只做到 L2**：记录 + 估算 + 纠偏，不承诺账单级精确。
 18. **第三方 provider 按 feature 接入**：先定形态，两者都要时拆两个 feature。
-19. **取数与探测解耦**（v3.15）：`/summary`、`/usage` 走 stale-while-revalidate，探测转后台；宿主调用 5000ms 超时；失败沿用旧快照并标 `stale`。理由：探测耗时不可控（实测 9~30s），让它阻塞读接口会把「数据慢」放大成「界面卡」。
+19. **取数与探测**（v3.15，v3.21 调整）：宿主调用 5000ms 超时，失败沿用旧快照并标 `stale` 的语义保留；v3.15 的「/summary、/usage 一律 stale-while-revalidate + 5s 门卫」已被 Issue #1 取代——到期由 `/summary` **同步 await** 一次 force 探测（周期 = `prefs.refreshMs`，提前 10%），`/usage` 不触发探测。理由：周期由用户设置决定后，若仍按固定 5s 转后台，30s / 1min / 5min 拍点会拿不到新数据；探测耗时仍受 host timeout 约束。
 20. **选卡在服务端归一化**（v3.16）：宿主上报的是路由名，与 `providers[].id` 不一定同字；由 `pick()` 经 `normalizeProvider` 归一化后回显为 VM 的 `activeProviderId`，UI 直接消费、不承担别名知识；回退顺序 activeProviderId → 本地 active → 记账口径 → 首卡，**首卡排序同源**，不写回状态、不落盘。
+21. **P1–P4 共享一个 vmStore**（v3.20 起为共享 summary，v3.21 Issue #1 收敛）：四入口只订阅模块级 `vmStore`，唯一 timer = `prefs.refreshMs`（链式 setTimeout、隐藏停表、不重叠）；打开入口 / 切 range / 保存 prefs 不发数据请求，prefs 保存后本地合成 summary 立即重渲染；失败按源连续 3 次才显示「数据获取失败」。开关只控制入口是否渲染，不改数据口径、计价或接口。

@@ -13,6 +13,12 @@ export const DEFAULT_PREFS = {
   billingModes: {},
   refreshMs: 60000,
   showBalance: true,
+  /** P1 输入框旁 Pill 开关（REQ-11），默认 true。 */
+  showPill: true,
+  /** P4 侧栏额度块开关（REQ-11），默认 true；与 showPill 互斥，两者皆 false 读取时归一为 showPill = true。 */
+  showSidebarQuota: true,
+  /** P4 内容模式（REQ-20）：'all' | 'subscription' | 'api'，非法值回落 'all'。 */
+  sidebarQuotaMode: 'all',
   /** 价目逃生阀：仅认文件，无 UI；键为 `provider:model` 或 `model`。 */
   priceOverrides: {},
   /** 币种声明：仅认文件，无 UI；`{ [providerId]: 'CNY' | 'USD' }`。 */
@@ -81,6 +87,24 @@ export function normalizeRegionMap(raw) {
 
 /** 刷新间隔唯一枚举：loadPrefs 归一与 normalizePrefs 校验共用。 */
 export const REFRESH_OPTIONS = [30000, 60000, 300000]
+
+/** P4 内容模式唯一枚举（REQ-20）：loadPrefs 归一、normalizePrefs 校验与 SummaryVM 透传共用。 */
+export const SIDEBAR_QUOTA_MODES = ['all', 'subscription', 'api']
+
+/** 内容模式白名单归一：非法值（含缺失）回落 'all'。 */
+export function normalizeSidebarQuotaMode(value) {
+  return SIDEBAR_QUOTA_MODES.includes(value) ? value : 'all'
+}
+
+/** 互斥兜底（REQ-12）：showPill 与 showSidebarQuota 皆 false 时归一为 showPill = true。 */
+export function normalizeDisplayToggles(raw) {
+  const showPill = raw?.showPill !== false
+  const showSidebarQuota = raw?.showSidebarQuota !== false
+  // 两者皆 false 时只把 showPill 抬回 true，showSidebarQuota 保持用户值（REQ-12）
+  let keepPill = showPill
+  if (!showPill && !showSidebarQuota) keepPill = true
+  return { showPill: keepPill, showSidebarQuota }
+}
 
 export function resolveHome(ctx) {
   try {
@@ -299,12 +323,23 @@ export async function loadPrefs(dir, logger) {
   if (prefs?.refreshMs !== undefined && refreshMs !== rawRefresh) {
     logger?.warn('boot', 'prefs.normalize', { field: 'refreshMs', value: prefs.refreshMs, used: refreshMs })
   }
+  const display = normalizeDisplayToggles(prefs)
+  const sidebarQuotaMode = normalizeSidebarQuotaMode(prefs?.sidebarQuotaMode)
+  if (prefs?.sidebarQuotaMode !== undefined && sidebarQuotaMode !== prefs.sidebarQuotaMode) {
+    logger?.warn('boot', 'prefs.normalize', { field: 'sidebarQuotaMode', value: prefs.sidebarQuotaMode, used: sidebarQuotaMode })
+  }
+  if (prefs?.showPill === false && prefs?.showSidebarQuota === false) {
+    logger?.warn('boot', 'prefs.normalize', { field: 'showPill', value: false, used: true, reason: 'keep-one-entry' })
+  }
   return {
     version: 1,
     budgets: { ...(prefs?.budgets ?? {}) },
     billingModes: { ...(prefs?.billingModes ?? {}) },
     refreshMs,
     showBalance: prefs?.showBalance !== false,
+    showPill: display.showPill,
+    showSidebarQuota: display.showSidebarQuota,
+    sidebarQuotaMode,
     priceOverrides: normalizeOverrides(prefs?.priceOverrides),
     providerCurrency: normalizeCurrencyMap(prefs?.providerCurrency),
     providerRegion: normalizeRegionMap(prefs?.providerRegion),

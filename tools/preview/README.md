@@ -45,6 +45,9 @@ npm run preview cards-api
 npm run preview page-p1          # 页面级设计稿：P1 / P2 / P3
 npm run preview page-p2
 npm run preview page-p3
+npm run preview sidebar-sub-footer  # P4 侧栏底部订阅块
+npm run preview drafts/sidebar-sub-footer-v2   # P4 v2 探索稿（显示控制浮层 + API 行）
+npm run preview drafts/p3-settings-display     # P3 设置胶囊「显示」行探索稿（三开关）
 npm run preview readme-p1         # README 用 2 态图
 npm run preview readme-p2
 npm run preview:publish readme-p1 -- --width 720   # 1440 宽（2x）
@@ -81,8 +84,11 @@ npm run preview page-p3            # IDE 打开 .tmp/preview/page-p3.html
 | `page-p2.html` | §4 P2 浮层 | final | 按量（四列主区）/ 订阅（窗口行 + 剩余·倒计时）两种形态 |
 | `page-p3.html` | §5 P3 整页 | final | 两表 + 两格卡 + 8 列明细 + 设置胶囊 |
 | `p3-region-capsule.html` | §5.3 / §5.4 卡头与区域胶囊（v3.25） | final | 现状对照 + 中国 / 海外两态（订阅、按量、单区置灰）+ 汇总与明细口径 |
+| `sidebar-sub-footer.html` | §6 P4 侧栏底部订阅块（v3.26） | final | 264 / 420 侧栏 + 1–3 窗 + 无窗两态 + 56px 收起态（不渲染） |
 | `readme-p1.html` | §3 P1 Pill | final | README 用 2 态（API / 订阅三窗） |
 | `readme-p2.html` | §4 P2 浮层 | final | README 用 2 态（API / 订阅三窗） |
+| `drafts/sidebar-sub-footer-v2.html` | §6.1 P4 v2（v3.27） | draft | 探索稿：264 / 280 / 420 / 56px、显示控制浮层、互斥两态、余额关闭、块关闭、仅订阅 / 仅 API、守卫态、G2 可点击提示 |
+| `drafts/p3-settings-display.html` | §6.1 P3 设置胶囊「显示」行（v3.27） | draft | 探索稿：三个开关（输入框 Pill / 侧栏额度块 / 账户余额）、互斥禁用与提示、窄宽换行、v1 对照 |
 
 新增模板时补一行；状态用 `draft` / `final`，不写具体日期。
 

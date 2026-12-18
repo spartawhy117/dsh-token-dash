@@ -97,9 +97,14 @@ try {
   const { base, token } = await server.ready
   console.log(`[shots] web ${base}`)
 
+  // DSH 0.3 起，/token-dash/api 需要登录 Peer：先用 launch token 换 API Cookie，
+  // 后续 /prefs 种子与浏览器共用（否则 PUT /prefs 会 401，截图脚本无法注入假数据）。
+  const connect = await fetch(`${base}/connect?token=${encodeURIComponent(token)}`, { redirect: 'manual' })
+  const cookie = (connect.headers.get('set-cookie') ?? '').split(';')[0]
+  if (cookie === '') throw new Error(`connect failed: ${connect.status}`)
   const seeded = await fetch(`${base}/token-dash/api/prefs`, {
     method: 'PUT',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', cookie },
     body: JSON.stringify(prefs),
   })
   if (seeded.status !== 200) throw new Error(`prefs seed failed: ${seeded.status}`)
@@ -291,6 +296,28 @@ try {
   }
   await board.screenshot({ path: join(outDir, 'settings.png') })
   console.log('[shots] settings.png')
+
+  // P4 侧栏额度块（v2）：展开「显示控制」浮层，裁切块 + 浮层作为 README 预览（只截侧栏区域，保持精简）
+  const subfoot = page.locator('[data-testid=token-dash-subfoot]')
+  await subfoot.waitFor({ timeout: 8000 })
+  await jsClick(subfoot)
+  const subPop = page.locator('[data-testid=token-dash-subfoot-popover]')
+  await subPop.waitFor({ timeout: 4000 })
+  await page.waitForTimeout(400)
+  const p4Clip = await page.evaluate(() => {
+    const boxes = [
+      document.querySelector('[data-testid=token-dash-subfoot]'),
+      document.querySelector('[data-testid=token-dash-subfoot-popover]'),
+    ].filter((node) => node !== null).map((node) => node.getBoundingClientRect())
+    const pad = 12
+    const left = Math.max(0, Math.min(...boxes.map((box) => box.left)) - pad)
+    const top = Math.max(0, Math.min(...boxes.map((box) => box.top)) - pad)
+    const right = Math.min(window.innerWidth, Math.max(...boxes.map((box) => box.right)) + pad)
+    const bottom = Math.min(window.innerHeight, Math.max(...boxes.map((box) => box.bottom)) + pad)
+    return { x: left, y: top, width: right - left, height: bottom - top }
+  })
+  await page.screenshot({ path: join(outDir, 'readme-p4.png'), clip: p4Clip })
+  console.log('[shots] readme-p4.png')
 } finally {
   await browser?.close().catch(() => {})
   stopTree(server?.child)

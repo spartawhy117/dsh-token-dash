@@ -27,11 +27,12 @@
   <a href="https://awesome-dsh-plugin.com/zh/p/spartawhy117/dsh-token-dash"><img src="https://img.shields.io/badge/awesome--dsh--plugin-listed-6ea8ff" alt="awesome-dsh-plugin" /></a>
 </p>
 
-## 三个入口
+## 四个入口
 
 - **Pill**：输入框底栏右侧，一行看当前模型的预算环、今日花费与真实余额；订阅模型显示各窗口的用量环。
 - **浮层**：点 Pill 展开，API 态看预算、余额与用量表，订阅态看 2–3 个窗口的剩余百分比与倒计时；底部可进全量看板。
 - **整页看板**：已配置供应商的卡片、四格摘要（Tokens / 费用 / 缓存命中率 / 请求）、可切指标的趋势图（费用支持双币种双轴）、模型明细与底部设置胶囊。
+- **侧栏订阅块（P4）**：左侧栏底部 Remote 行上方，每个订阅供应商一行显示短名（如 GLM、Kimi，OpenCode Go / Command Code / OpenRouter 缩为 OC / CC / OR）与 1–3 个订阅窗口的环和已用 %；按量供应商行显示今日消耗与余额（不画环；余额未配置 / 不支持时显示「余额 —」，查询失败显示「余额 查询失败」）。点一下这块会在上方弹出「显示控制」浮层：切换显示内容（全部 / 仅订阅 / 仅 API）、开关输入框 Pill 与侧栏额度块、或点「全量看板」跳整页看板；侧栏收起或两块都关闭时不显示。**多 agent 用不同模型跑子代理时，常驻的侧栏块能让你边跑边快速观察各家额度变化**，不用切到看板或逐个打开浮层。
 
 未配置的供应商不出卡；查询失败时保留上一次结果并标「数据待更新」，没有旧数据则显示「查询失败」；限流时保留数值并标「限流中」。
 
@@ -48,6 +49,12 @@
 <p align="center">
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/settings.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/settings.png" alt="P3 整页看板" width="60%" /></a>
 </p>
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/readme-p4.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/readme-p4.png" alt="P4 侧栏额度块与显示控制浮层" width="32%" /></a>
+</p>
+
+<p align="center"><sub><b>P4 侧栏额度块</b>：常驻左侧栏底部，多 agent 用不同模型跑子代理时也能快速观察各家额度变化；点一下打开「显示控制」浮层。</sub></p>
 
 ## 支持的订阅与 API Key
 
@@ -74,6 +81,7 @@
 - **不覆盖**：不读 Cookie、控制台或本机登录态；除上面「DSH 自定义 API」读取宿主路由的 `baseURL` / `apiKeyEnv` 外，不读宿主配置。
 - **OpenRouter Key 明细**：`/api/v1/key` 返回的是 Key 级消费上限（cap，不是账户余额）；`/api/v1/credits` 需要 Management Key 或管理员个人 Key，普通 Key 返回 403 时只隐藏 Credits，仍显示 Key 明细。
 - **Command Code Credits**：Credits 余额已从接口解析为 USD（monthly / purchased / free 三池），但当前订阅卡不展示，卡片只有 5h / 周窗口。
+- **显示开关**：整页看板底部设置胶囊的「显示」行有三个开关——输入框 Pill、侧栏额度块、账户余额；Pill 与侧栏额度块至少保留一个，另一个已关时当前开关置灰并提示「至少保留一个」，侧栏额度块关闭后只能从这一行重新打开。
 
 ## 计费与统计口径
 
@@ -110,7 +118,7 @@ dsh plugin --profile desktop add /path/to/dsh-token-dash-x.y.z.tgz
 - 界面语言当前仅中文 / English；选择日语、德语、俄语等其他 DSH 语言时，插件文案显示英文回退。
 - 美元结算的供应商如果只命中人民币价目表，该模型会显示「未定价」并给出原因，不会把人民币数值当成美元。
 - Ollama 的余额与用量接口共享 10 次/分钟限流；触发限流时卡片保留上次数值并标「限流中」，恢复后自动更新。
-- 上游接口有速率限制；余额与配额结果会缓存约 1 分钟，失败后约 10 秒重试，并发请求会合并。
+- 上游接口有速率限制；余额与配额随「刷新间隔」设置（30 秒 / 1 分钟 / 5 分钟）统一更新，并发请求会合并，单次失败保留上次数据、连续失败 3 次才提示「数据获取失败」；安装后首次启动与 DSH 启动时会立即全量刷新一次。
 
 ## 数据与隐私
 

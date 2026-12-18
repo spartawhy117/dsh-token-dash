@@ -687,3 +687,34 @@ test('自定义 provider：本地 CNY 用量保留，余额 USD 用 balance.curr
   assert.ok(acme.usage.monthTokens > 0)
   assert.ok(acme.usage.monthCost > 0)
 })
+
+test('SummaryVM 透传 showPill / showSidebarQuota / sidebarQuotaMode，缺省为 true / true / all', () => {
+  const now = new Date(2026, 11, 14, 10, 0, 0).getTime()
+  const state = emptyState()
+  const build = (prefs) => buildSummary(state, prefs, now, [])
+  const fallback = build(undefined)
+  assert.equal(fallback.showPill, true)
+  assert.equal(fallback.showSidebarQuota, true)
+  assert.equal(fallback.sidebarQuotaMode, 'all')
+  assert.equal(fallback.showBalance, true)
+
+  const custom = build({ showBalance: false, showPill: false, showSidebarQuota: true, sidebarQuotaMode: 'api' })
+  assert.equal(custom.showBalance, false)
+  assert.equal(custom.showPill, false)
+  assert.equal(custom.showSidebarQuota, true)
+  assert.equal(custom.sidebarQuotaMode, 'api')
+
+  const subscription = build({ showPill: true, showSidebarQuota: false, sidebarQuotaMode: 'subscription' })
+  assert.equal(subscription.showPill, true)
+  assert.equal(subscription.showSidebarQuota, false)
+  assert.equal(subscription.sidebarQuotaMode, 'subscription')
+})
+
+test('SummaryVM 兜底：两者皆 false 归一 showPill = true；非法 sidebarQuotaMode 回落 all', () => {
+  const now = new Date(2026, 11, 14, 10, 0, 0).getTime()
+  const state = emptyState()
+  const summary = buildSummary(state, { showPill: false, showSidebarQuota: false, sidebarQuotaMode: 'bogus' }, now, [])
+  assert.equal(summary.showPill, true)
+  assert.equal(summary.showSidebarQuota, false)
+  assert.equal(summary.sidebarQuotaMode, 'all')
+})

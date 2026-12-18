@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { buildSummary, buildUsage, emptyState, localMonthKey, num, repriceState, repriceUnpriced, resolveProviderKind, stampProviderKinds } from './src/core.js'
 import { ingest, backfill } from './src/collect.js'
-import { CATALOG_CACHE_NAMES, REFRESH_OPTIONS, createFlusher, dataDir, loadCatalogCache, loadPrefs, loadState, logsDir, normalizeCurrencyMap, normalizeOverrides, normalizeRegionMap, recoverState, resolveHome, saveCatalogCache, saveJson, saveMonths } from './src/store.js'
+import { CATALOG_CACHE_NAMES, REFRESH_OPTIONS, createFlusher, dataDir, loadCatalogCache, loadPrefs, loadState, logsDir, normalizeCurrencyMap, normalizeDisplayToggles, normalizeOverrides, normalizeRegionMap, normalizeSidebarQuotaMode, recoverState, resolveHome, saveCatalogCache, saveJson, saveMonths } from './src/store.js'
 import { buildExport, mergeImportDays, validateBundle } from './src/backup.js'
 import { logAdapterEvents, logAdapterFailures, missSignature, readProviders, readSubscriptions, resetRegionPins } from './src/adapters.js'
 import { PROVIDER_SOURCES } from './src/quota-sources.js'
@@ -52,7 +52,14 @@ function hostVersion() {
 }
 let updateCache = { at: 0, data: null }
 /** 允许 client 上报日志的模块白名单：只放已知来源，避免任意日志注入。 */
-const CLIENT_LOG_MODULES = new Set(['slot', 'update', 'board'])
+const CLIENT_LOG_MODULES = new Set(['slot', 'update', 'board', 'store'])
+
+/** 宿主探测定拍：按 prefs.refreshMs 提前 10% 起拍（Issue #1）；lastStarted 取最近一轮探测/刷新的开始时间。 */
+export function probeDelayUntil(lastStarted, refreshMs, now = Date.now()) {
+  const base = Number.isFinite(refreshMs) && refreshMs > 0 ? refreshMs : 60000
+  const start = Number.isFinite(lastStarted) && lastStarted > 0 ? lastStarted : 0
+  return start + Math.floor(base * 0.9) - now
+}
 
 /** Locate the bundled dsh CLI (same layout scripts/e2e.mjs relies on). */
 function findDshCli() {
@@ -168,6 +175,8 @@ function normalizePrefs(input, base) {
     billingModes: { ...(base.billingModes ?? {}) },
     refreshMs: base.refreshMs,
     showBalance: base.showBalance,
+    ...normalizeDisplayToggles(base),
+    sidebarQuotaMode: normalizeSidebarQuotaMode(base.sidebarQuotaMode),
     priceOverrides: normalizeOverrides(base.priceOverrides),
     providerCurrency: normalizeCurrencyMap(base.providerCurrency),
     providerRegion: normalizeRegionMap(base.providerRegion),
@@ -195,6 +204,17 @@ function normalizePrefs(input, base) {
     prefs.refreshMs = refresh
   }
   if (input?.showBalance !== undefined) prefs.showBalance = input.showBalance === true
+  if (input?.showPill !== undefined || input?.showSidebarQuota !== undefined) {
+    // 输入缺省的键沿用 base 归一结果；两者皆 false 时由 normalizeDisplayToggles 归一为 showPill = true（REQ-12）
+    const next = normalizeDisplayToggles({
+      showPill: input.showPill !== undefined ? input.showPill : prefs.showPill,
+      showSidebarQuota: input.showSidebarQuota !== undefined ? input.showSidebarQuota : prefs.showSidebarQuota,
+    })
+    prefs.showPill = next.showPill
+    prefs.showSidebarQuota = next.showSidebarQuota
+  }
+  // 内容模式只接受 all / subscription / api，非法值静默回落 'all'（与 showBalance 同款：不做抛错）
+  if (input?.sidebarQuotaMode !== undefined) prefs.sidebarQuotaMode = normalizeSidebarQuotaMode(input.sidebarQuotaMode)
   // 两个"仅认文件"的键：随 PUT /prefs 与导入一起透传，非法条目静默丢弃（不阻塞保存）
   prefs.priceOverrides = input?.priceOverrides !== undefined
     ? normalizeOverrides(input.priceOverrides)
@@ -236,9 +256,16 @@ export function apply(ctx) {
   let prefs
   let state
   let providerCache = new Map()
-  let providerCacheMeta = { at: 0, hadProviders: false, degraded: false, missSignature: null, customSkip: null }
-  // /summary 与 /usage 共用的最小探测间隔：超过后触发一轮探测（不再阻塞响应）
-  const PROBE_MIN_INTERVAL_MS = 5000
+  // at：完成时间（含 /providers/refresh 手动刷新）；probeStartedAt：最近一轮自动探测的开始时间。
+  // 拍点门卫按 probeStartedAt 判定，避免「探测完成晚于拍点」漏拍（Issue #1）。
+  const freshProviderMeta = () => ({ at: 0, probeStartedAt: 0, hadProviders: false, degraded: false, missSignature: null, customSkip: null })
+  let providerCacheMeta = freshProviderMeta()
+  // 探测节奏按 prefs.refreshMs 判定，并提前 10% 起拍（Issue #1 宿主节奏）
+  const refreshMsOf = () => (Number.isFinite(prefs?.refreshMs) && prefs.refreshMs > 0 ? prefs.refreshMs : 60000)
+  const probeDue = () => {
+    const anchor = providerCacheMeta.probeStartedAt > 0 ? providerCacheMeta.probeStartedAt : providerCacheMeta.at
+    return probeDelayUntil(anchor, refreshMsOf()) <= 0
+  }
   // 面板一次打开会并发多个 range 请求：同 range 5s 内复用结果，避免重复全量聚合
   const usageCache = new Map()
   const USAGE_TTL_MS = 5000
@@ -247,7 +274,7 @@ export function apply(ctx) {
   const cacheData = () => [...providerCache.values()].map((entry) => entry.data).filter((item) => item !== null && item !== undefined)
   const clearProviderCache = () => {
     providerCache.clear()
-    providerCacheMeta = { at: 0, hadProviders: false, degraded: false, missSignature: null, customSkip: null }
+    providerCacheMeta = freshProviderMeta()
     // 快照失效时用量缓存同步失效（provider 形态/币种可能变化）
     usageCache.clear()
   }
@@ -430,13 +457,15 @@ export function apply(ctx) {
     const webServer = scoped.webServer
     if (webServer === undefined) return
     let providerRefresh = null
-    // 冷启动标记：首轮探测必须同步等待（否则空面板）；完成之后一律 stale-while-revalidate
+    // 冷启动标记：首轮探测必须同步等待（否则空面板）；/usage 仅在未 bootstrap 时兜底等待一次
     let providerBootstrapped = false
     const refreshProviderCache = async () => {
       if (providerRefresh !== null) return providerRefresh
       providerRefresh = (async () => {
         const probeStartedAt = Date.now()
-        const data = await readProviders(scoped, prefs, providerCache)
+        // 每拍全量探测绕过源 TTL（Issue #1）：单 flying 由 providerRefresh 合并，失败沿用旧快照口径在 adapter
+        providerCacheMeta = { ...providerCacheMeta, probeStartedAt }
+        const data = await readProviders(scoped, prefs, providerCache, { force: true })
         providerBootstrapped = true
         // 探测可能改变 provider 形态/币种，用量结果需要重算
         usageCache.clear()
@@ -500,15 +529,18 @@ export function apply(ctx) {
       const hit = usageCache.get(range)
       return hit !== undefined && now - hit.at < USAGE_TTL_MS ? hit.data : null
     }
-    // 三态门卫：fresh 缓存新鲜 / bootstrap 冷启动同步等待 / background 后台去重刷新
+    // 三态门卫：fresh 未到拍点 / bootstrap 冷启动同步等待 / refreshed 到期同步探测（Issue #1）
     const ensureProviderCache = async () => {
-      if (Date.now() - providerCacheMeta.at <= PROBE_MIN_INTERVAL_MS) return 'fresh'
-      if (providerBootstrapped === true) {
-        void refreshProviderCache().catch(() => { /* 后台探测异常不进请求链 */ })
-        return 'background'
+      // 冷启动：即便启动探测已开始（probeStartedAt 刚写入、probeDue 变 false），也要等在途探测完成，
+      // 否则首拍 /summary 会拿到空缓存（空面板）。
+      if (providerBootstrapped !== true) {
+        if (providerRefresh !== null) await providerRefresh.catch(() => { /* 探测异常按现存缓存构建，UI 既有重试兜底 */ })
+        else if (probeDue() === true) await refreshProviderCache().catch(() => { /* 同上 */ })
+        return 'bootstrap'
       }
-      await refreshProviderCache().catch(() => { /* 首轮失败按空缓存构建，UI 既有重试兜底 */ })
-      return 'bootstrap'
+      if (probeDue() !== true) return 'fresh'
+      await refreshProviderCache().catch(() => { /* 探测异常按现存缓存构建，UI 既有重试兜底 */ })
+      return 'refreshed'
     }
     const off = webServer.register({
       kind: 'prefix',
@@ -539,11 +571,9 @@ export function apply(ctx) {
             if (typeof activeParam === 'string' && activeParam !== '') lastSeenProvider = activeParam
             let probeMs = 0
             let probeMode = 'fresh'
-            if (Date.now() - providerCacheMeta.at > PROBE_MIN_INTERVAL_MS) {
-              const probeStartedAt = Date.now()
-              probeMode = await ensureProviderCache()
-              if (probeMode !== 'background') probeMs = Date.now() - probeStartedAt
-            }
+            const probeStartedAt = Date.now()
+            probeMode = await ensureProviderCache()
+            if (probeMode !== 'fresh') probeMs = Date.now() - probeStartedAt
             const summary = buildSummary(state, prefs, Date.now(), cacheData(), activeParam, lastSeenProvider)
             summary.version = CURRENT_VERSION
             summary.refreshMs = prefs.refreshMs
@@ -572,10 +602,11 @@ export function apply(ctx) {
             const startedAt = Date.now()
             let probeMs = 0
             let probeMode = 'fresh'
-            if (Date.now() - providerCacheMeta.at > PROBE_MIN_INTERVAL_MS) {
+            // /usage 不触发探测：仅冷启动首轮兜底等待一次，其余直接按缓存构建（Issue #1）
+            if (providerBootstrapped !== true) {
               const probeStartedAt = Date.now()
               probeMode = await ensureProviderCache()
-              if (probeMode !== 'background') probeMs = Date.now() - probeStartedAt
+              if (probeMode !== 'fresh') probeMs = Date.now() - probeStartedAt
             }
             // 同 range 5s 内复用结果：面板打开时的重复请求不再重复全量聚合
             const hit = cachedUsage(range, Date.now())
@@ -607,7 +638,7 @@ export function apply(ctx) {
             for (const item of subs) {
               providerCache.set(item.id, { at: Date.now(), ok: true, data: item, promise: null })
             }
-            providerCacheMeta = { at: Date.now(), hadProviders: true, degraded: false }
+            providerCacheMeta = { ...providerCacheMeta, at: Date.now(), probeStartedAt: Date.now(), hadProviders: true, degraded: false }
             if (stampProviderKinds(state, subs)) flusher.schedule()
             logAdapterEvents(logger, subs)
             logAdapterFailures(logger, subs.failures)
@@ -807,6 +838,15 @@ export function apply(ctx) {
         }
       },
     })
+    // 启动全量刷新（Issue #1）：路由注册就绪且 state / prefs / flusher 就绪后立即 force 探测一次；
+    // 不阻塞 handler 注册，首拍 /summary 经 single-flight 复用到同一轮探测。
+    const startupRefresh = async () => {
+      await ready
+      try { await flushReady?.flush?.() } catch { /* flush 失败不阻塞启动探测 */ }
+      logger.info('provider', 'startup.refresh', { reason: 'startup', refreshMs: refreshMsOf() })
+      await refreshProviderCache().catch(() => { /* 启动探测失败按空/旧缓存构建，由后续拍点重试 */ })
+    }
+    void startupRefresh().catch(() => {})
     return off
   })
 }

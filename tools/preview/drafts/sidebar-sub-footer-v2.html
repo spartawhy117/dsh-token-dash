@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>P4 · 侧栏底部额度块 v2（API 行 + 显示控制浮层）· 探索稿</title>
+<style>
+  :root { /*__SPEC_CSS__*/ }
+  /*__BASE_CSS__*/
+  body {
+    padding: 32px 24px 40px; background: var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  }
+  .page { width: 100%; max-width: var(--content-width); margin: 0 auto; }
+  .head { display: block; margin-bottom: 20px; }
+  .eyebrow { font-size: 11px; color: var(--weak); letter-spacing: .04em; }
+  h1 { font-size: 18px; line-height: 26px; margin: 6px 0 8px; font-weight: 600; }
+  .lead { margin: 0; font-size: 12px; line-height: 20px; color: var(--muted); max-width: 860px; }
+  .lead code { font-size: 11px; color: var(--weak); }
+  .lead b { color: var(--text); }
+
+  .frames { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 32px; margin: 22px 0 4px; }
+  .case { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .case-cap { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; font-size: 11px; color: var(--weak); line-height: 16px; max-width: 100%; }
+  .case-cap b, .case-cap .t { color: var(--muted); font-weight: 600; }
+  .case-cap .tag { color: var(--text); font-weight: 600; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; background: rgba(255,255,255,.07); font-size: 11px; }
+
+  /* 侧栏外框（与 v1 草稿一致：#1b1b1d，inset 1px 边框） */
+  /* overflow 保持 visible：浮层要越过侧栏顶边弹出，不能用 hidden 裁掉 */
+  .side {
+    position: relative; box-sizing: border-box; display: flex; flex-direction: column;
+    padding: 6px 8px 8px; border-radius: 12px; background: #1b1b1d;
+    box-shadow: inset 0 0 0 1px var(--border); flex: none;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px; font-size: 14px; font-weight: 600; color: var(--text); flex: none; }
+  .brand svg { flex: none; }
+  .nav-row { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 13px; color: var(--muted); flex: none; }
+  .nav-row.active { color: var(--text); background: rgba(255, 255, 255, .05); }
+  .nav-row svg { flex: none; opacity: .8; }
+  .skeleton { height: 26px; margin: 3px 10px; border-radius: 6px; background: rgba(255, 255, 255, .035); flex: none; }
+  .skeleton.short { margin-right: 46%; }
+  .grow { flex: 1 1 auto; min-height: 10px; }
+
+  /* ---- P4 块：v2 变成可点击触发器（结构同 v1 .p4，外层多了 hover / max-height / 提示） ---- */
+  .p4 {
+    /* relative 只用于给 .p4-chev 定位；.p4-pop-wrap 才是浮层的定位参照 */
+    position: relative; display: flex; flex-direction: column; gap: 4px;
+    padding: 6px 18px 4px 6px; min-width: 0; flex: none;
+    border-radius: 8px; cursor: pointer; outline: none;
+    transition: background .12s ease;
+  }
+  /* 方案 (1)（已否决，仅 G1 留档）：仅 hover 背景变化 0.06，无图标 */
+  .p4.rejected:hover, .p4.rejected:focus-visible { background: rgba(255, 255, 255, .06); }
+  /* 方案 (2)（已采用，即定稿 G2）：hover 变淡 0.03 + 右缘常驻滑杆图标；浮层打开态保持 0.05 */
+  .p4.hover-icon:hover, .p4.hover-icon:focus-visible { background: rgba(255, 255, 255, .03); }
+  .p4.open, .p4.open:hover { background: rgba(255, 255, 255, .05); }
+  /* G2 已采用（定稿）：所有 P4 块右缘居中常驻 12px 弱色滑杆图标。图标放在块自身的右内边距里（padding-right 18px + right 3px），
+     行容器不再额外让位（padding-right: 0）——比「行内让位 16px」多出 6px 可用宽，是 264 侧栏下 Kimi / OC 能单行的关键。
+     内容右缘 = 18px，图标占据 3–15px，间隙 3px；实测各帧 iconOverlap=false。 */
+  .p4row { padding-right: 0; }
+  /* 已否决的 (1) 留档（G1）：渲染了图标节点但隐藏，也不让出右侧；其变体类名独立，避免被 (2) 的 hover 规则误伤 */
+  .p4.rejected { padding: 6px 9px 4px; }
+  .p4.rejected .p4row { padding-right: 0; }
+  .p4.rejected .p4-chev { display: none; }
+  .p4-chev {
+    position: absolute; top: 50%; right: 3px; transform: translateY(-50%);
+    display: inline-flex; color: var(--weak); opacity: .75; transition: opacity .12s ease; pointer-events: none;
+  }
+  /* hover / 键盘聚焦时图标加深、块底色 0.03（浮层打开态保持 0.05） */
+  .p4:hover .p4-chev, .p4:focus-visible .p4-chev { opacity: 1; }
+  /* 静态示意里的 hover 态（:hover 伪类进不了截图）：与上面 hover 规则同值 */
+  .p4.force-hover.rejected { background: rgba(255, 255, 255, .06); }
+  .p4.force-hover.hover-icon { background: rgba(255, 255, 255, .03); }
+  /* 守卫态：max-height ≈ 45vh + 内部纵向滚动（滚动条细一些，避免挤占 12/16 行盒） */
+  .p4.guard { max-height: 45vh; overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: rgba(235,235,235,.28) transparent; }
+  .p4.guard::-webkit-scrollbar { width: 6px; }
+  .p4.guard::-webkit-scrollbar-thumb { background: rgba(235, 235, 235, .22); border-radius: 3px; }
+  .p4.guard::-webkit-scrollbar-track { background: transparent; }
+
+  .p4row { display: flex; flex-wrap: wrap; align-items: center; column-gap: 3px; row-gap: 2px; min-width: 0; }
+  .p4name {
+    flex: 0 1 auto; min-width: 0; max-width: 100%;
+    font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  /* 订阅行（v4 紧凑规格）：名称列上限 64px、过长省略（title 给 VM 全名）；放不下时窗口组整组换到下一行 */
+  .p4row.sub { row-gap: 2px; }
+  .p4row.sub .p4name { max-width: 64px; }
+  .p4row.api .p4name { min-width: 54px; }
+  /* API 行：标签 12px muted + 金额 12px/600/tabular-nums；名称可压缩，金额段不拆 */
+  .api-amts { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 2px; margin-left: auto; flex: 0 0 auto; }
+  .api-amts .seg .amt { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+  .p4sep { height: 1px; margin: 2px 0 0; background: var(--border); opacity: .5; flex: none; }
+
+  /* 订阅窗口组（v4 紧凑规格）：窗口间 gap 3、分隔符「・」两侧 2、标签↔环↔百分比 gap 3；整组 flex 不拆 */
+  .subgroup { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; min-width: 0; white-space: nowrap; }
+  .seg { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+  /* 订阅行内再收一档（标签↔环↔百分比 2、分隔符两侧 1）：API 行的 .seg 保持 3 不变 */
+  .p4row.sub .seg { gap: 2px; }
+  .seg .label { color: var(--muted); font-size: 12px; line-height: 16px; }
+  .sep { color: var(--weak); font-size: 12px; line-height: 16px; margin: 0 1px; }
+  .inline { display: inline-flex; align-items: center; gap: 2px; }
+  .inline svg { position: relative; top: .75px; flex: none; }
+  .inline b { font-size: 12px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .inline b.normal { color: var(--ok); }
+  .inline b.warn { color: var(--warn); }
+  .inline b.critical { color: var(--error); }
+  .inline b.empty { color: var(--weak); }
+  .p4empty { color: var(--muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
+
+  .frow { display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 9px; border-radius: 12px; font-size: 14px; line-height: 22px; color: var(--text); flex: none; }
+  .frow svg { flex: none; color: var(--muted); }
+
+  /* ---- 显示控制浮层：贴块上沿 8px，宽度 >= 220，侧栏底色 + 1px 边框 + 12px 圆角 + 阴影 ---- */
+  /* 浮层以块为参照：left/bottom 都相对块外框，bottom = 块上沿 + 8px */
+  .p4-pop-wrap { position: relative; flex: none; min-width: 0; }
+  .pop {
+    position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 3; width: 236px; min-width: 220px;
+    box-sizing: border-box; padding: 12px 10px 8px; border-radius: 12px;
+    background: #1b1b1d; border: 1px solid var(--border);
+    box-shadow: 0 12px 32px rgba(0,0,0,.5), 0 2px 6px rgba(0,0,0,.35);
+  }
+  .pop-title { display: flex; align-items: center; gap: 6px; padding: 0 8px 6px; font-size: 14px; line-height: 20px; font-weight: 600; color: var(--text); }
+  .pop-title svg { flex: none; color: var(--muted); }
+  .pop-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 34px; padding: 0 8px; border-radius: 8px; font-size: 12px; line-height: 16px; color: var(--text); }
+  .pop-row.checked { background: rgba(255, 255, 255, .045); }
+  .pop-row .text { min-width: 0; white-space: nowrap; }
+  /* 内容分段控件（全部 / 仅订阅 / 仅 API）：三段胶囊样式参考 P3 稿 Segmented；行沿用 .pop-row 的 34px 高与 0 8px 内边距，与下方两个开关行左右对齐 */
+  .pop-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; flex: none; }
+  .pop-seg span { padding: 4px 8px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
+  /* 选中段：与 P2 按钮同款浅蓝（accent 16% 底 + accent 字 + 600）；未选段保持透明 + muted；容器 1px 边框与 6px 圆角不变 */
+  .pop-seg .on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
+  .pop-seg.disabled { opacity: .38; cursor: not-allowed; }
+  /* 28×16 胶囊开关：开 accent 蓝 #6ea8ff，关灰；禁用半透明 + not-allowed */
+  .sw { position: relative; flex: none; width: 28px; height: 16px; border-radius: 999px; background: rgba(255, 255, 255, .2); display: inline-flex; align-items: center; }
+  .sw::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.35); }
+  .sw.on { background: var(--accent); }
+  .sw.on::after { left: 14px; }
+  .sw.disabled { opacity: .38; cursor: not-allowed; }
+  /* 禁用行：文字与已关的灰胶囊一起降透明度，比开启行明显更淡；开关列与文字不换行 */
+  .pop-row.disabled { cursor: not-allowed; }
+  .pop-row.disabled .text { color: var(--muted); opacity: .6; }
+  .pop-row > .sw { margin-left: auto; }
+  .pop-hint { margin: 4px 8px 0; padding: 2px 8px 4px; border-radius: 6px; font-size: 11px; line-height: 16px; color: var(--warn); background: rgba(216, 160, 58, .1); }
+  /* 禁用提示（有开关被禁用时）：warn 色 + 浅底 + 左侧强调条，与开关同宽；未禁用时退为 .weak 弱色纯文字 */
+  .pop-hint.lead { font-weight: 600; color: var(--warn); background: rgba(216, 160, 58, .12); box-shadow: inset 2px 0 0 var(--warn); }
+  .pop-hint.weak { color: var(--weak); background: none; padding-left: 8px; }
+  .pop-div { height: 1px; margin: 6px 8px; background: var(--border); opacity: .5; }
+  .pop-link { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 12px; line-height: 16px; color: var(--text); }
+  .pop-link:hover { background: rgba(255, 255, 255, .05); }
+  .pop-link svg { flex: none; color: var(--muted); }
+  .pop-link .arr { color: var(--muted); font-size: 12px; }
+
+  /* ---- P1 小示意（C）：输入框底栏 Pill 的开/关 ---- */
+  .p1demo { box-sizing: border-box; width: 280px; padding: 10px 10px 8px; border-radius: 12px; background: #1b1b1d; box-shadow: inset 0 0 0 1px var(--border); display: flex; flex-direction: column; gap: 8px; }
+  .p1demo .k { font-size: 11px; line-height: 16px; color: var(--weak); padding: 0 2px; }
+  .p1composer { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 40px; padding: 0 8px 0 10px; border-radius: 12px; background: rgba(255, 255, 255, .04); box-shadow: inset 0 0 0 1px var(--border); }
+  .p1composer .ph { font-size: 12px; line-height: 16px; color: var(--weak); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .p1composer .send { flex: none; width: 22px; height: 22px; border-radius: 50%; background: rgba(255, 255, 255, .08); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+  /* P1 示意只放一个 Pill：280 宽的底栏放不下 API + 订阅两个 Pill，避免把示意撑破 */
+  .p1pills { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--text); background: #242426; white-space: nowrap; }
+  /* 底栏示意沿用 v2 的几何（40px 底栏 + 两段说明）；Pill 紧凑版（去百分比与下拉箭头）在 280 侧栏/264 列里放得下，不溢出底栏 */
+  .pill.compact { gap: 4px; padding: 0 7px; }
+  .pill.compact .label { font-size: 11px; }
+  .pill.compact .inline b { font-size: 11px; }
+  .pill.compact b { font-size: 11px; }
+  .pill .tag { font-weight: 600; }
+  .pill .label { color: var(--muted); }
+  .pill .caret { color: var(--muted); font-size: 10px; line-height: 1; }
+
+  /* ---- 56px 收起轨道（沿 v1 画法） ---- */
+  .rail { box-sizing: border-box; width: 56px; height: 204px; padding: 18px 10px 6px; display: flex; flex-direction: column; align-items: center; gap: 4px; border-radius: 12px; background: #1b1b1d; box-shadow: inset 0 0 0 1px var(--border); flex: none; }
+  .rail-icon { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; border-radius: 10px; color: var(--muted); }
+  .rail-icon.top { color: var(--text); }
+  .rail-grow { flex: 1 1 auto; }
+  .rail-note { font-size: 10px; line-height: 14px; color: var(--weak); text-align: center; }
+
+  .legend { margin: 22px 0 0; font-size: 11px; line-height: 19px; color: var(--weak); }
+  .legend code { font-size: 10.5px; }
+  .specs { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; font-size: 11px; line-height: 18px; color: var(--muted); }
+  .specs h2 { grid-column: 1 / -1; margin: 0 0 2px; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .specs b { color: var(--text); font-weight: 600; }
+  .specs code { font-size: 10.5px; color: var(--weak); }
+  .rec { grid-column: 1 / -1; margin: 4px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(110, 168, 255, .08); box-shadow: inset 0 0 0 1px rgba(110, 168, 255, .22); color: var(--muted); line-height: 18px; }
+  .rec b { color: var(--text); }
+  .rec .r { color: var(--accent); font-weight: 600; }
+
+  /* G1 / G2 各两个 264px 小侧栏（默认 + hover 态），一行排开、换行时不裁切；静态图里鼠标不会悬停，hover 态靠 force-hover 与文字说明 */
+  .frame-row { display: flex; flex-wrap: wrap; gap: 20px 24px; align-items: flex-start; }
+  /* 280 侧栏 + 示意列并排：列内上限 264，1100 视口下两列不溢出 */
+  .frame-row.narrow { gap: 20px; }
+  .frame-row.narrow > .side { width: 280px; flex: none; }
+  .frame-row.narrow > .p1demo { width: 264px; flex: none; min-width: 0; }
+  .gsheet { display: flex; flex-direction: column; gap: 6px; width: 264px; flex: none; min-width: 0; }
+  .gcap { font-size: 11px; line-height: 16px; color: var(--weak); }
+  /* G 组里的小侧栏只演示触发提示，底部加淡出遮罩表示「下面还有内容」 */
+  .gside { position: relative; width: 264px; height: 344px; overflow: hidden; border-radius: 12px; }
+  .gside .side { position: absolute; left: 0; top: 0; width: 264px; height: 400px; }
+  .gside::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(to bottom, rgba(27,27,29,0), #1b1b1d); pointer-events: none; }
+  /* 420 宽侧栏帧（D / N，说明写的是内容宽 404）与 M（实测标题较长）独占一行 */
+  .frames > .case.wide { flex-basis: 100%; }
+  /* 实测基线：不可见、不占布局（只给脚本量测），不参与评审帧 */
+  .measure-only { position: absolute; left: -99999px; top: 0; visibility: hidden; pointer-events: none; }
+  @media (max-width: 640px) { .specs { grid-template-columns: minmax(0, 1fr); } }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="head">
+    <div class="eyebrow">P4 · 侧栏底部额度块 v2（探索稿 · 供设计评审）</div>
+    <h1>订阅行 + API 行 / 整块可点击 → 显示控制浮层</h1>
+    <p class="lead">块里两条线：订阅行沿用 v1（短名 + 1–3 窗口；<b>v4 紧凑化</b>后环 10px / stroke 1.5 + 已用 %，标签 12px muted / 16px 行盒，订阅行内标签↔环↔百分比 gap 2、窗口间 gap 2、分隔符「・」两侧 1、名称列 max-width 64px 过长省略并给 title 全名；<b>v5 只缩写三家</b>：OpenCode Go→<b>OC</b>、Command Code→<b>CC</b>、OpenRouter→<b>OR</b>，其余保留短名，缩写只影响视觉，<code>title</code> 与无障碍仍用全名）；API 行（按量 provider）= 短名 + 「今日」金额 + 「余额」金额（无余额段则只画今日）。金额 12px/600/tabular-nums、标签 12px muted，不画环。块整体是可点击触发器：点击后在上方弹出紧凑「显示控制」浮层（236 宽 ≥ 220、贴块上沿 8px）；<b>G2 已采用</b>为定稿——块右缘居中常驻 12px 弱色滑杆图标，hover 时图标加深、块底色 0.03（打开态 0.05），图标放在块自身的右内边距里（<code>padding: 6px 18px 4px 6px</code> + <code>right: 3px</code>），<b>行容器不再额外让位</b>——比「行内让位 16px」多出 6px 可用宽，是 264 侧栏下 Kimi / OC 能单行的关键。</p>
+    <p class="lead"><b>浮层 v4：</b>「显示控制」标题下方新增<b>「内容」分段控件</b>（<b>全部 / 仅订阅 / 仅 API</b>，三选一互斥，样式参考 P3 刷新间隔胶囊；选中段改用与 P2 按钮同款浅蓝：accent 16% 底 + accent 字 + 600）；其下为两个开关（输入框 Pill / 侧栏额度块）、互斥提示与「全量看板」入口。<b>互斥规则不变：</b>输入框 Pill（P1）与侧栏额度块（P4）至少保留一个——P1 关 → P4 开关禁用（半透明 + not-allowed）并给 11px 提示「至少保留一个」；P4 关 → P1 同理（帧 J）。全量看板是浮层内的跳转入口，不受互斥约束，不作为开关参与。</p>
+    <p class="lead"><b>订阅行自适应换行：</b>名称 + 窗口组放得下就同一行；放不下时窗口组<b>整组</b>换到下一行（不拆窗口、不截断、不出现 +N）。既有帧：<b>H</b> 账户余额关闭（API 行只画今日）、<b>I</b> 侧栏额度块关闭（Remote 上方无块、不占位）、<b>J</b> 浮层对称互斥（P4 关 → P1 禁用；侧栏内不可达，留档）。<b>新增帧：</b><b>K</b> 280px · 内容=仅订阅（只有订阅行）、<b>L</b> 280px · 内容=仅 API（只有 API 行，带「内容」分段控件高亮「仅 API」）、<b>M</b> 264px · 紧凑后默认态（标题标注每家订阅行单行 / 窗口组换行）、<b>N</b> 420px · 紧凑后默认态（标注是否全部单行）。v5 起 M / N / 280 实测标题里的名称也用缩写（如 <code>OC:单行</code>）；<code>window.__P4MEASURE__</code> 里 <code>rows[].name</code> 是显示名、<code>rows[].fullName</code> 给全名，<code>old</code> 的键用全名（量的是老规格）。</p>
+  </div>
+
+  <div class="frames" id="frames"></div>
+
+  <p class="legend">行盒沿用 v1：12px / 16px；v4 紧凑规格：环 10px / stroke 1.5（<code>ringSvg(10, 1.5, …)</code>）、订阅行内标签↔环↔百分比 gap 2、窗口组内窗口 gap 2、分隔符「・」两侧 1、名称列 <code>max-width: 64px</code>（<code>flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap</code>，<code>title</code> 给全名）；v5 只缩写三家（OC / CC / OR），其余保留短名，缩写只影响视觉，<code>title</code> 与无障碍仍用全名；名称与窗口组 column-gap 3、row-gap 2，放不下时窗口组整组换到下一行。空窗 11px「不限量」/「套餐查询失败」。API 行金额段用 <code>&lt;span class="seg"&gt;</code> 标签 + 金额，标签 12px muted、金额 12px/600/tabular-nums；名称与金额段两端对齐（margin-left:auto），名称过长时省略、金额段不拆。收起态 56px 沿用 v1 画法：P4 不渲染。右缘居中的 12px 滑杆图标放在块的右内边距里（G2 定稿：<code>padding-right: 18px</code> + <code>right: 3px</code>，行容器 <code>padding-right: 0</code>），内容右缘与图标留 3px 间隙，名称与窗口组不与图标重叠。</p>
+
+  <div class="specs">
+    <h2>排版与交互约束</h2>
+    <div><b>宽度</b> 随侧栏内容区：264 → 248、280 → 264、420 → 404；不横向滚动（scrollWidth − clientWidth ≤ 1）。</div>
+    <div><b>换行</b> 订阅窗口组内不拆；放不下时窗口组整组换到下一行（不截断、无 +N）；API 行名称可压缩，金额段整段不拆；实测 264 / 280 / 420 三档全部订阅行单行。</div>
+    <div><b>订阅行紧凑规格</b> 环 10px / stroke 1.5（只在意进度，不在意圈大小，仍由 <code>_ring.js</code> 的 <code>ringSvg</code> 绘制）；订阅行内标签↔环↔百分比 gap 2；窗口间 gap 2；分隔符「・」两侧 1（API 行的 <code>.seg</code> 保持 gap 3 不变）；名称列 max-width 64px，过长省略并给 title 全名；<b>v5 缩写</b>：只缩写三家（OpenCode Go→OC / Command Code→CC / OpenRouter→OR），其余保留短名，缩写只影响视觉，<code>title</code> 与无障碍仍用全名；字号不变（12px / 16px 行盒）。P1 Pill 示意保持原样（环 14/2）。</div>
+    <div><b>API 行</b> 短名（OpenRouter 显示 OR，title 仍为全名）+ 今日 + 余额三段；余额不显示（siliconflow / 通义千问）就只画今日；金额不强调色，均用 <code>var(--text)</code>；金额右对齐、不画环。</div>
+    <div><b>浮层</b> 侧栏底色 #1b1b1d + 1px 边框 + 12px 圆角 + 阴影；宽 236（≥ 220）；贴块上沿 8px（<code>bottom: calc(100% + 8px)</code>）；「内容」分段控件位于标题下、两个开关行上，选中段高亮改为与 P2 按钮同款的浅蓝：<code>background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600</code>（未选段保持透明 + muted；容器 1px 边框与 6px 圆角不变）。</div>
+    <div><b>内容模式</b> 全部 / 仅订阅 / 仅 API 三选一：仅订阅只渲染订阅行（帧 K），仅 API 只渲染 API 行（帧 L，无分隔线）；不渲染的另一类不占位、不留空白。</div>
+    <div><b>互斥</b> 三个开关里只有 P1（输入框 Pill）与 P4（侧栏额度块）互斥：至少保留一个。P1 关 → P4 开关禁用（半透明 + not-allowed）并给 11px 提示「至少保留一个」（帧 C）。P4 关 → P1 同理，但<b>侧栏内不可达</b>：浮层挂在 P4 块上，P4 一关，块与浮层同时消失（帧 I），此时只能从 P3「显示」行重新打开 P4；帧 J 只作为该互斥形态的留档。「内容」分段是 P4 自身的设置，浮层只在 P4 开启时存在，因此<b>不会进入禁用态</b>。全量看板是跳转入口，不参与互斥。</div>
+    <div><b>守卫态</b> 块 <code>max-height: 45vh</code> + 内部纵向滚动；多行时右侧内边距 18px 同时容纳滑杆图标与滚动条。</div>
+    <div><b>收起态</b> 56px 轨道：P4 不渲染、无浮层入口（沿用 v1 画法）。</div>
+    <div><b>触发器（G2 已采用）</b> 整个块可点击；块右缘居中常驻 12px 弱色滑杆图标（默认 opacity .75），hover / 键盘 <code>:focus-visible</code> 时图标加深到 1、块底色 0.03（已否决的 G1 为 0.06、浮层打开态 0.05）；图标放在块的右内边距里（<code>padding-right: 18px</code> + <code>right: 3px</code>，占据右缘 3–15px），行容器 <code>padding-right: 0</code>，名称与窗口组不与图标重叠；名称↔窗口组 column-gap 3；实测 264 / 280 / 420 三档五家订阅全部单行、块高均 193px、横向溢出 0。</div>
+    <div><b>新增帧</b> K（280 · 仅订阅）、L（280 · 仅 API，浮层开 + 分段高亮「仅 API」）、M（264 · 紧凑后默认态，标题标注每家订阅行单行 / 窗口组换行）、N（420 · 紧凑后默认态，标注是否全部单行）；尺寸由页面内脚本实测后写回，标注为渲染时测得。</div>
+    <div data-note="280" style="grid-column: 1 / -1">实测基线（280px · 内容=全部）：——</div>
+    <div class="rec"><b>G 方案结论：</b><span class="r">已采用 (2) 常驻 12px 滑杆图标 + hover 底色 0.03</span>（G2 定稿）。G1「仅 hover 背景 0.06」<b>已否决</b>，仅在第一列留档。</div>
+  </div>
+</div>
+
+<!-- 实测基线（非评审帧）：280 侧栏下的默认 P4 块，只给页面内脚本量「总高度 / 横向溢出 / 每行是否换行」，标题由脚本写回 -->
+  <div id="measure-280" class="measure-only"></div>
+
+<script>window.__SPEC__ = /*__SPEC_JSON__*/</script>
+<script>/*__RING_JS__*/</script>
+<script>
+  var SPEC = window.__SPEC__
+  var CRIT = SPEC.ring.criticalSub
+  var P1 = SPEC.ring.p1
+
+  /* ---------- 数据 ---------- */
+  var SUBS = [
+    { name: "GLM", fullName: "GLM Coding", windows: [{ key: "5h", usedPercent: 42.5 }, { key: "week", usedPercent: 18.2 }] },
+    { name: "Kimi", fullName: "Kimi Coding", windows: [{ key: "5h", usedPercent: 30 }, { key: "week", usedPercent: 12 }, { key: "month", usedPercent: 4.8 }] },
+    { name: "OC", fullName: "OpenCode Go", windows: [{ key: "5h", usedPercent: 12 }, { key: "week", usedPercent: 34 }, { key: "month", usedPercent: 58 }] },
+    { name: "CC", fullName: "Command Code", windows: [{ key: "5h", usedPercent: 96 }, { key: "week", usedPercent: 61 }] },
+    { name: "MiniMax", windows: [{ key: "5h", usedPercent: 82 }, { key: "week", usedPercent: 55 }] }
+  ]
+  var APIS = [
+    { name: "DeepSeek", today: "¥0.04", balance: "¥49.86", hideBalance: false },
+    { name: "OR", fullName: "OpenRouter", today: "$0.00", balance: "$7.66", hideBalance: false },
+    { name: "siliconflow", today: "¥0.01", balance: null, hideBalance: false },
+    { name: "通义千问", today: "$0.03", balance: null, hideBalance: false }
+  ]
+  /* 守卫态额外 4 条 API（凑 8 条 API + 5 条订阅） */
+  var APIS8 = APIS.concat([
+    { name: "Moonshot", today: "¥0.12", balance: "¥18.40" },
+    { name: "Groq", today: "$0.02", balance: "$3.20" },
+    { name: "Together", today: "$0.00", balance: "$5.00" },
+    { name: "零一万物", today: "¥0.00", balance: null }
+  ])
+
+  /* ---------- 小图标（16 网格，1.3 描边） ---------- */
+  var ICON = {
+    brand: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12c2.6-4.1 6.2-6.1 10.3-6.1 2 0 4 .6 6.1 2.1-1.7.8-2.9 1.9-3.7 3.2.8 1.3 2 2.4 3.7 3.2-2.1 1.5-4.1 2.1-6.1 2.1-4.1 0-7.7-2-10.3-4.5z"/><circle cx="15.4" cy="10.1" r="1" fill="currentColor" stroke="none"/></svg>',
+    plus: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>',
+    chart: '<svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5h11M4.5 13V8.5M8 13V4M11.5 13V6.5"/></svg>',
+    remote: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5 14h6M8 11.5v2.5"/></svg>',
+    gear: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/></svg>',
+    send: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5V2.5M2.8 5.4L6 2.2l3.2 3.2"/></svg>',
+    sliders: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h10"/><circle cx="5.5" cy="4.5" r="1.4" fill="#1b1b1d"/><circle cx="10.5" cy="8" r="1.4" fill="#1b1b1d"/><circle cx="6.5" cy="11.5" r="1.4" fill="#1b1b1d"/></svg>',
+    chevron: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.6l4-4 3.9 4"/></svg>',
+    arrow: '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h8M8.6 4.6L12 8l-3.4 3.4"/></svg>'
+  }
+
+  /* ---------- 行节点（v4 紧凑规格，与 v1 的差异只在环径 / 间距 / 名称列上限） ---------- */
+  /* 订阅行环：10px / stroke 1.5，仍由 _ring.js 的 ringSvg 绘制；P1 Pill 示意保持 14/2 不变 */
+  var SUB_RING = { size: 10, stroke: 1.5 }
+  function labelOf(key) { return { "5h": "5h", week: "周", month: "月" }[key] || key }
+  function fmtPct(value) { return (Number(value) || 0).toFixed(1).replace(/\.0$/, "") + "%" }
+  function windowNode(plan) {
+    var state = ringStateOf(plan.usedPercent, CRIT)
+    return '<span class="seg"><span class="label">' + labelOf(plan.key) + '</span><span class="inline">' + ringSvg(SUB_RING.size, SUB_RING.stroke, plan.usedPercent, state) + '<b class="' + state + '">' + fmtPct(plan.usedPercent) + '</b></span></span>'
+  }
+  function windowsNode(provider) {
+    if (!provider.windows || provider.windows.length === 0) return '<span class="p4empty">' + (provider.emptyText || "套餐查询失败") + '</span>'
+    var items = provider.windows.slice(0, 3).map(windowNode)
+    var inner = ""
+    for (var i = 0; i < items.length; i += 1) {
+      if (i > 0) inner += '<span class="sep">・</span>'
+      inner += items[i]
+    }
+    return '<span class="subgroup">' + inner + '</span>'
+  }
+  /* v5 缩写：只给三家最长的供应商加缩写显示名（OpenCode Go→OC / Command Code→CC / OpenRouter→OR），其余保留短名；
+     缩写只影响视觉，title 与无障碍仍用全名（provider.fullName || provider.name）。CSS max-width: 64px 保留兜底第三方长名。 */
+  function subRow(provider) {
+    return '<div class="p4row sub" data-full="' + (provider.fullName || provider.name) + '"><span class="p4name" title="' + (provider.fullName || provider.name) + '">' + provider.name + '</span>' + windowsNode(provider) + '</div>'
+  }
+  function amtNode(label, value) {
+    return '<span class="seg"><span class="label">' + label + '</span><span class="amt">' + value + '</span></span>'
+  }
+  /* balance 为 null（provider 无余额）或 hideBalance（账户余额开关关闭，帧 H）时整段不渲染，不显示「—」 */
+  function apiRow(provider) {
+    var showBalance = provider.balance != null && provider.hideBalance !== true
+    var amts = amtNode("今日", provider.today) + (showBalance ? amtNode("余额", provider.balance) : "")
+    return '<div class="p4row api" data-full="' + (provider.fullName || provider.name) + '"><span class="p4name" title="' + (provider.fullName || provider.name) + '">' + provider.name + '</span><span class="api-amts">' + amts + '</span></div>'
+  }
+  function p4Node(opts) {
+    opts = opts || {}
+    /* 内容模式三选一（浮层「内容」分段控件）：all 默认 / subs 仅订阅（帧 K）/ api 仅 API（帧 L）；不渲染的另一类不占位、不留空白 */
+    var content = opts.content || "all"
+    var subs = content === "api" ? [] : (opts.subs || SUBS)
+    var apis = content === "subs" ? [] : (opts.apis || APIS)
+    var cls = "p4" + (opts.variant ? " " + opts.variant : "") + (opts.guard ? " guard" : "") + (opts.open ? " open" : "")
+    var rows = subs.map(subRow).join("") + (subs.length && apis.length ? '<div class="p4sep"></div>' : "") + apis.map(apiRow).join("")
+    /* G2 定稿：所有 P4 块右缘都放 12px 滑杆图标（已否决的 G1 留档用 .p4.rejected .p4-chev { display: none } 隐藏） */
+    return '<div class="' + cls + '" role="button" tabindex="0" aria-haspopup="true" aria-expanded="' + (opts.open ? "true" : "false") + '">' + rows + '<span class="p4-chev" aria-hidden="true">' + ICON.sliders + '</span></div>'
+  }
+
+  /* ---------- 显示控制浮层 ---------- */
+  function switchNode(on, disabled) {
+    return '<span class="sw' + (on ? " on" : "") + (disabled ? " disabled" : "") + '" role="switch" aria-checked="' + (on ? "true" : "false") + '" aria-disabled="' + (disabled ? "true" : "false") + '"></span>'
+  }
+  /* 内容分段控件（全部 / 仅订阅 / 仅 API）：三段胶囊，选中段高亮；风格参考 P3 稿刷新间隔 Segmented */
+  function segNode(active, disabled) {
+    var items = [["all", "全部"], ["subs", "仅订阅"], ["api", "仅 API"]]
+    return '<span class="pop-seg' + (disabled ? " disabled" : "") + '" role="radiogroup" aria-label="内容">' + items.map(function (item) {
+      var on = item[0] === active
+      return '<span' + (on ? ' class="on"' : "") + ' role="radio" aria-checked="' + (on ? "true" : "false") + '">' + item[1] + '</span>'
+    }).join("") + '</span>'
+  }
+  /* 浮层：P1（输入框 Pill）与 P4（侧栏额度块）至少保留一个，对称互斥。
+     opts.pill/p4=false 表示该开关已关：另一个开关禁用（半透明 + not-allowed）并给 11px 提示「至少保留一个」。
+     opts.content="all"|"subs"|"api"：内容分段控件当前选中的段；opts.alert 用于不渲染浮层的帧（C′ / I），在底栏下方单独说明同样的提示。 */
+  function popNode(opts) {
+    opts = opts || {}
+    var p1On = opts.pill !== false
+    var p4On = opts.p4 !== false
+    var p1Disabled = !p4On
+    var p4Disabled = !p1On
+    var hint = p1Disabled ? "侧栏额度块已关，输入框 Pill 至少保留一个" : p4Disabled ? "输入框 Pill 已关，侧栏额度块至少保留一个" : "至少保留一个"
+    var hintCls = "pop-hint"
+    if (p1Disabled || p4Disabled) hintCls += " lead"
+    if (opts.alert) hintCls += " alert"
+    else if (!p1Disabled && !p4Disabled) hintCls += " weak"
+    return '<div class="pop" role="dialog" aria-label="显示控制">' +
+      '<div class="pop-title">' + ICON.sliders + '<span>显示控制</span></div>' +
+      '<div class="pop-row content"><span class="text">内容</span>' + segNode(opts.content || "all", false) + '</div>' +
+      '<div class="pop-row' + (p1On ? " checked" : "") + (p1Disabled ? " disabled" : "") + '"' + (p1Disabled ? ' aria-disabled="true"' : "") + '><span class="text">输入框 Pill</span>' + switchNode(p1On, p1Disabled) + '</div>' +
+      '<div class="pop-row' + (p4On && !p4Disabled ? " checked" : "") + (p4Disabled ? " disabled" : "") + '"' + (p4Disabled ? ' aria-disabled="true"' : "") + '><span class="text">侧栏额度块</span>' + switchNode(p4On, p4Disabled) + '</div>' +
+      '<div class="' + hintCls + '">' + hint + '</div>' +
+      '<div class="pop-div"></div>' +
+      '<div class="pop-link" role="link"><span>全量看板</span>' + ICON.arrow + '</div>' +
+      '</div>'
+  }
+
+  /* ---------- 侧栏骨架 ---------- */
+  function sidebarMock(opts) {
+    opts = opts || {}
+    var width = opts.width || 264
+    /* opts.block === false：侧栏额度块关闭（帧 I）→ Remote 上方整块不渲染，不占位、不留空白；.grow 直接贴住 Remote */
+    var blockNode = opts.block === false ? "" : '<div class="p4-pop-wrap">' + (opts.open ? popNode(opts.pop) : "") + p4Node(opts) + '</div>'
+    var body = '' +
+      '<div class="brand">' + ICON.brand + '<span>DeepSeek Harness</span></div>' +
+      '<div class="nav-row">' + ICON.plus + '<span>新会话</span></div>' +
+      '<div class="nav-row active">' + ICON.chart + '<span>Token 看板</span></div>' +
+      '<div class="skeleton"></div><div class="skeleton short"></div><div class="skeleton"></div>' +
+      '<div class="grow"></div>' +
+      blockNode +
+      '<div class="frow">' + ICON.remote + '<span>Remote</span></div>' +
+      '<div class="frow">' + ICON.gear + '<span>设置</span></div>'
+    return '<div class="side"' + (opts.measure ? ' data-measure="' + opts.measure + '"' : "") + ' style="width:' + width + 'px; height:' + (opts.height || 520) + 'px">' + body + '</div>'
+  }
+
+  /* ---------- P1 小示意 ---------- */
+  /* opts.balance === false：账户余额关闭（帧 H）→ Pill 里只有「今日」金额，余额整段不渲染 */
+  function p1Pill(opts) {
+    opts = opts || {}
+    var today = '<span class="label">今日</span><b>¥0.04</b>'
+    var balance = opts.balance === false ? "" : '<span class="label">余额</span><b>¥49.86</b>'
+    if (opts.compact) {
+      var ringSize = Math.max(12, P1.size - 2)
+      return '<span class="pill compact"><span class="tag">[API]</span><span class="inline">' + ringSvg(ringSize, P1.stroke, 12.3, "normal") + '</span>' + today + balance + '</span>'
+    }
+    return '<span class="pill"><span class="tag">[API]</span><span class="label">预算</span><span class="inline">' + ringSvg(P1.size, P1.stroke, 12.3, "normal") + '<b class="normal">12.3%</b></span>' + today + balance + '<span class="caret">⌄</span></span>'
+  }
+  /* 底栏示意：P1 开（画 Pill；opts.balance === false 时 Pill 无余额段）+ P1 关（无 Pill）；opts.alert 在关态下方给出禁用提示 */
+  function p1demo(opts) {
+    opts = opts || {}
+    return '<div class="p1demo">' +
+      (opts.pillKey || "P1 开启 · 输入框底栏有 Pill") +
+      '<div class="p1composer"><span class="ph">给 DeepSeek 发消息…</span><span class="p1pills">' + p1Pill(opts) + '</span><span class="send">' + ICON.send + '</span></div>' +
+      (opts.offKey || "P1 关闭 · 输入框底栏没有 Pill（只剩发送键）") +
+      '<div class="p1composer"><span class="ph">给 DeepSeek 发消息…</span><span class="send">' + ICON.send + '</span></div>' +
+      (opts.alert ? '<div class="pop-hint alert">' + opts.alert + '</div>' : "") +
+      '</div>'
+  }
+
+  function railMock() {
+    return '<div class="rail">' +
+      '<div class="rail-icon top">' + ICON.chart + '</div>' +
+      '<div class="rail-grow"></div>' +
+      '<div class="rail-note">P4<br>不渲染</div>' +
+      '<div class="rail-icon">' + ICON.remote + '</div>' +
+      '<div class="rail-icon">' + ICON.gear + '</div>' +
+    '</div>'
+  }
+
+  /* G 组：只放 2 订阅 + 2 API 的块，底部淡出，便于对比默认 / hover 两种触发提示 */
+  function gMock(opts) {
+    var side = sidebarMock({ width: 264, subs: SUBS.slice(0, 2), apis: APIS.slice(0, 2), variant: opts.variant, height: 400 })
+    if (opts.hover) side = side.replace('class="p4 ' + opts.variant + '"', 'class="p4 ' + opts.variant + ' force-hover"')
+    return '<div class="gsheet">' + (opts.cap ? '<div class="gcap">' + opts.cap + '</div>' : "") + '<div class="gside">' + side + '</div></div>'
+  }
+
+  function caseBox(tag, title, note, body, wide) {
+    return '<div class="case' + (wide ? " wide" : "") + '"><div class="case-cap"><span class="tag">' + tag + '</span><span class="t">' + title + '</span><span>' + note + '</span></div>' + body + '</div>'
+  }
+
+  /* ---------- 组装 frame：A–F 既有 + G1（已否决，留档）/ G2（已采用）+ 新增 H / I / J + K / L / M / N ---------- */
+  var APIS_H = APIS.map(function (item) { return { name: item.name, today: item.today, balance: item.balance, hideBalance: true } })
+  /* M / N 的标注由页面内脚本实测后写回（data-wrap 标记取值），此处只放占位 */
+  var M_NOTE = '内容=全部 · GLM 单行 / Kimi 单行 / OC 单行 / CC 单行 / MiniMax 单行（实测写回中）'
+  var N_NOTE = '内容=全部 · 全部单行（实测写回中）'
+  document.getElementById("frames").innerHTML =
+    caseBox("A", "264px · 默认态", "两开关都开 · 5 订阅 + 4 API · 无浮层 · 右缘滑杆图标", sidebarMock({ width: 264, variant: "hover-icon" })) +
+    caseBox("B", "280px · 浮层打开", "两开关都开 · 浮层贴块上沿 8px", sidebarMock({ width: 280, open: true, pop: { pill: true, p4: true, content: "all" }, variant: "hover-icon" })) +
+    caseBox("C", "280px · P1 已关", "侧栏额度块禁用 + 提示「至少保留一个」", sidebarMock({ width: 280, open: true, pop: { pill: false, p4: true, content: "all" }, variant: "hover-icon" })) +
+    caseBox("C′", "P1 底栏示意", "P1 关 → 底栏没有 Pill · 开启态用紧凑示意（完整版 Pill 约 284px，大于底栏可用的 244px）", p1demo({ compact: true, pillKey: '<div class="k">P1 开启 · 底栏 Pill（紧凑示意：完整版 284px 大于底栏 244px）</div>' })) +
+    caseBox("D", "420px · 最宽", "内容宽 404 · 每行单行（v5 缩写后 264 也全部单行，D 与 N 同规格，留作对照）", sidebarMock({ width: 420, variant: "hover-icon" }), true) +
+    caseBox("E", "56px · 收起轨道", "P4 不渲染（沿用 v1 画法）", railMock()) +
+    caseBox("F", "守卫态 · 多行", "max-height 45vh + 内部纵向滚动 · 8 API + 5 订阅", sidebarMock({ width: 280, guard: true, apis: APIS8, height: 600, variant: "hover-icon" })) +
+    caseBox("G1", "G1（已否决）", "方案 (1) 仅 hover 背景 0.06 · 无图标 · 留档", '<div class="frame-row">' + gMock({ variant: "rejected", cap: "默认态 · 无提示" }) + gMock({ variant: "rejected", hover: true, cap: "hover 态 · 仅背景 0.06" }) + '</div>') +
+    caseBox("G2", "G2（已采用）", "方案 (2) · 右缘常驻 12px 弱色滑杆图标；hover 图标加深、底色 0.03", '<div class="frame-row">' + gMock({ variant: "hover-icon", cap: "默认态 · 图标常驻弱色" }) + gMock({ variant: "hover-icon", hover: true, cap: "hover 态 · 图标加深 + 底色 0.03" }) + '</div>') +
+    caseBox("H", "280px · 账户余额关闭", "API 行只画今日，余额段整段不渲染 · 订阅行不变 · 底栏 Pill 同样无余额段", '<div class="frame-row narrow">' + sidebarMock({ width: 280, apis: APIS_H, variant: "hover-icon" }) + p1demo({ compact: true, balance: false, pillKey: '<div class="k">输入框底栏 Pill · 只画今日</div>', offKey: '<div class="k">对照 · 余额段整段没有</div>' }) + '</div>') +
+    caseBox("I", "280px · 侧栏额度块关闭", "Remote 上方没有 P4 块（不占位、不留空白）· 底栏仍有 Pill", '<div class="frame-row narrow">' + sidebarMock({ width: 280, block: false }) + p1demo({ compact: true, pillKey: '<div class="k">输入框底栏 Pill 照常</div>', offKey: '<div class="k">对照 · P1 关时无 Pill（帧 C′）</div>' }) + '</div>') +
+    caseBox("J", "280px · 浮层对称互斥（侧栏内不可达 · 留档）", "侧栏额度块已关 → 输入框 Pill 开关禁用 + 11px 提示「至少保留一个」· 与帧 C 对称 · 实际侧栏里 P4 一关，块与浮层同时消失（帧 I），此态只在 P3「显示」行出现", sidebarMock({ width: 280, open: true, pop: { pill: true, p4: false, content: "all" }, variant: "hover-icon" })) +
+    caseBox("K", "280px · 内容=仅订阅", "浮层「内容」选「仅订阅」：块里只有 5 条订阅行，没有 API 行（不占位、不留空白）· 浮层仍完整（分段高亮「仅订阅」）", sidebarMock({ width: 280, open: true, pop: { pill: true, p4: true, content: "subs" }, content: "subs", variant: "hover-icon" })) +
+    caseBox("L", "280px · 内容=仅 API", "浮层「内容」选「仅 API」：块里只有 4 条 API 行（今日 + 余额右对齐、不画环），没有订阅行 · 浮层分段高亮「仅 API」", sidebarMock({ width: 280, open: true, pop: { pill: true, p4: true, content: "api" }, content: "api", variant: "hover-icon" })) +
+    caseBox("M", "264px · 紧凑后默认态", '<span data-note="M">' + M_NOTE + '</span>', sidebarMock({ width: 264, variant: "hover-icon", measure: "264" }), true) +
+    caseBox("N", "420px · 紧凑后默认态", '<span data-note="N">' + N_NOTE + '</span>', sidebarMock({ width: 420, variant: "hover-icon", measure: "420" }), true)
+
+  /* 实测基线：280 侧栏的默认 P4 块（与帧 A 同结构，不可见） */
+  document.getElementById("measure-280").innerHTML = sidebarMock({ width: 280, variant: "hover-icon", measure: "280" })
+
+  /* ---------- 页面内实测（渲染时写回 M / N 标题，并挂到 window.__P4MEASURE__ 供汇报） ----------
+     判据：订阅行里窗口组（.subgroup）的 top 与名称（.p4name）top 是否相同；块总高度 = .p4 的 getBoundingClientRect().height；
+     横向溢出 = 侧栏 .side 的 scrollWidth − clientWidth。 */
+  function measureBlock(side) {
+    var p4 = side.querySelector(".p4")
+    var subRows = Array.prototype.slice.call(p4.querySelectorAll(".p4row.sub"))
+    var rows = subRows.map(function (row) {
+      var name = row.querySelector(".p4name")
+      var grp = row.querySelector(".subgroup, .p4empty")
+      var nr = name.getBoundingClientRect()
+      var gr = grp.getBoundingClientRect()
+      return {
+        name: name.textContent,
+        fullName: row.getAttribute("data-full") || name.textContent,
+        nameWidth: Math.round(nr.width),
+        wrapped: Math.abs(gr.top - nr.top) > 1,
+        rowWidth: Math.round(row.getBoundingClientRect().width),
+        groupWidth: Math.round(gr.width),
+        nameClipped: name.scrollWidth > name.clientWidth + 0.5
+      }
+    })
+    return {
+      width: Math.round(side.getBoundingClientRect().width),
+      height: Math.round(p4.getBoundingClientRect().height),
+      overflowX: side.scrollWidth - side.clientWidth,
+      rows: rows,
+      allSingle: rows.every(function (r) { return !r.wrapped })
+    }
+  }
+  /* 紧凑化前基线（v3 老规格）：环 14/2、窗口间 gap 4、分隔符两侧各 4、标签↔环↔百分比 gap 4、名称不限宽、column-gap 6、订阅行固定两行；
+     按同款 DOM 在离屏块里量窗口组宽度，量完即移除 */
+  function measureOldGroup(provider) {
+    var probe = document.createElement("div")
+    probe.className = "p4"
+    probe.style.cssText = "position:absolute;left:-9999px;top:0;visibility:visible;flex:none;width:max-content"
+    var inner = ""
+    provider.windows.forEach(function (w, i) {
+      if (i > 0) inner += '<span class="sep" style="margin:0">・</span>'
+      var state = ringStateOf(w.usedPercent, CRIT)
+      inner += '<span class="seg" style="gap:4px"><span class="label">' + labelOf(w.key) + '</span><span class="inline" style="gap:4px">' + ringSvg(14, 2, w.usedPercent, state) + '<b class="' + state + '">' + fmtPct(w.usedPercent) + '</b></span></span>'
+    })
+    probe.innerHTML = '<div class="p4row sub" style="padding-right:0;flex-wrap:nowrap"><span class="p4name" style="max-width:none">' + (provider.fullName || provider.name) + '</span><span class="subgroup" style="gap:4px">' + inner + '</span></div>'
+    document.body.appendChild(probe)
+    var grp = probe.querySelector(".subgroup").getBoundingClientRect().width
+    var rowW = probe.querySelector(".p4row").getBoundingClientRect().width
+    probe.remove()
+    return { groupWidth: Math.round(grp), rowWidth: Math.round(rowW) }
+  }
+  /* 渲染完成后量：rAF 排在首帧 paint 前，量完写回标题再等下一次 layout（截图在 load + 300ms 之后取，已稳定） */
+  window.requestAnimationFrame(function () {
+    var result = { blocks: {}, old: {} }
+    ;["264", "280", "420"].forEach(function (key) {
+      var side = document.querySelector('.side[data-measure="' + key + '"]')
+      if (side) result.blocks[key] = measureBlock(side)
+    })
+    /* result.old 的键用全名（measureOldGroup 量的是老规格、按全名拼 DOM）；measureBlock 返回 fullName 以便对应 */
+    SUBS.forEach(function (p) { result.old[p.fullName || p.name] = Object.assign(measureOldGroup(p), { new: null }) })
+    ;["264", "280", "420"].forEach(function (key) {
+      var b = result.blocks[key]
+      if (!b) return
+      b.rows.forEach(function (r) {
+        var k = r.fullName || r.name
+        if (result.old[k]) result.old[k].new = { groupWidth: r.groupWidth, rowWidth: r.rowWidth, wrapped: r.wrapped, nameWidth: r.nameWidth }
+      })
+    })
+    window.__P4MEASURE__ = result
+    /* 写回 M / N 标题 */
+    var m = result.blocks["264"]
+    var n = result.blocks["420"]
+    var b280 = result.blocks["280"]
+    var mNote = document.querySelector('[data-note="M"]')
+    var nNote = document.querySelector('[data-note="N"]')
+    var m280Note = document.querySelector('[data-note="280"]')
+    if (m && mNote) {
+      mNote.textContent = "内容=全部 · 实测 块高 " + m.height + "px · 溢出 " + m.overflowX + "px · " + m.rows.map(function (r) { return r.name + ":" + (r.wrapped ? "窗口组换行" : "单行") }).join(" / ")
+    }
+    if (n && nNote) {
+      nNote.textContent = "内容=全部 · 实测 块高 " + n.height + "px · 溢出 " + n.overflowX + "px · " + (n.allSingle ? "全部单行" : "有窗口组换行：" + n.rows.filter(function (r) { return r.wrapped }).map(function (r) { return r.fullName }).join(" / "))
+    }
+    if (b280 && m280Note) {
+      m280Note.textContent = "内容=全部 · 实测 块高 " + b280.height + "px · 溢出 " + b280.overflowX + "px · " + b280.rows.map(function (r) { return r.name + ":" + (r.wrapped ? "窗口组换行" : "单行") }).join(" / ")
+    }
+  })
+</script>
+</body>
+</html>

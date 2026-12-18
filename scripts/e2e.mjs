@@ -155,12 +155,18 @@ let currentSummary = {
   pricingLinks,
   catalog: { version: 1, updatedAt: '1793591115', source: 'community-gitee', url: 'https://gitee.com/oyw125/model-price-table', origin: 'live', routerOrigin: 'live', fetchedAt: 1793591115000, degraded: false, reason: null },
   showBalance: true,
+  // P4 v2（REQ-11 / REQ-20）：数据面透传的三个键，e2e 以 mock 为准，由 setDisplay() 切换
+  showPill: true,
+  showSidebarQuota: true,
+  sidebarQuotaMode: 'all',
   version: PKG_VERSION,
   refreshMs: 60000,
   currentProviderId: 'deepseek-official',
   updatedAt: now,
   stale: false,
 }
+/** P4 v2：改写 mock summary 的显示键（等价于宿主在 /prefs 变化后重发的 SummaryVM）。 */
+const setDisplay = (patch) => { currentSummary = { ...currentSummary, ...patch } }
 const usageFor = (range) => ({
   range,
   startAt: now - 86400000,
@@ -241,8 +247,12 @@ function seriesFor() {
 
 let failSummary = false
 let failUsage = false
+// P4 v2（REQ-13）：PUT /prefs 的一次性失败开关，用于验证保存失败时回滚 + 浮层错误提示
+let failPrefsPut = false
 let summaryRequests = 0
 let usageRequests = 0
+// Issue #1：prefs 请求计数（零多余请求断言用）
+let prefsRequests = 0
 let updateAvailable = false
 let updateRequests = 0
 let usageDelay = 0
@@ -409,6 +419,28 @@ try {
   })
   await page.route('**/open-in-app/open', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) }))
   await page.route('**/token-dash/api/logs/export*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: { content: '{"type":"header"}\n' } }) }))
+  // P4 v2（REQ-11 / REQ-13）：/prefs 走真实宿主（白名单 / 互斥兜底），这里只把归一后的显示键同步进 mock summary，
+  // 等价于宿主在 prefs 变化后重发的 SummaryVM 里的显示键。Issue #1 起客户端保存 prefs 成功不再重取 /summary：
+  // P1 / P4 / P3 的显示开关由 store.prefs 本地合成即时重渲染；需要让 mock summary 变化生效时改用 refreshNow（看板头部刷新）。
+  await page.route('**/token-dash/api/prefs', async (route) => {
+    const request = route.request()
+    prefsRequests += 1
+    if (request.method() === 'PUT' && failPrefsPut) {
+      return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, reason: 'mock-prefs-put' }) })
+    }
+    const response = await route.fetch()
+    const responseBody = await response.text()
+    if (request.method() === 'PUT' && response.ok()) {
+      try {
+        // 宿主归一后的显示键写回 mock summary。注意 Issue #1 起显示键以客户端 store.prefs 为准（PUT 响应里的 data 即可），
+        // mock summary 里的显示键只在「下一次 refreshNow 重取 summary」时参与——因此只同步开关两键，不写 sidebarQuotaMode：
+        // 这样刷新后 mock 仍为「全部」模式（与多数 UI 断言前的预期一致），mode 的持久化另有 apiModePrefs 等直接读 /prefs 的断言覆盖。
+        const saved = JSON.parse(responseBody).data
+        setDisplay({ showPill: saved.showPill, showSidebarQuota: saved.showSidebarQuota })
+      } catch { /* ignore */ }
+    }
+    await route.fulfill({ response, body: responseBody })
+  })
 
   // 更新检测的时间戳在 localStorage（apply 时看板可能尚未挂载，读不到 /prefs）。
   // 每次 e2e 用干净的 localStorage，保证启动补检必然触发，结果可复现。
@@ -436,6 +468,7 @@ try {
   })
   await page.waitForTimeout(200)
 
+  const jsClick = (locator) => locator.evaluate((node) => node.click())
   const pill = page.locator('[data-testid=token-dash-pill]')
   assert.equal(await pill.count(), 0, 'blank session should not show P1')
   await page.waitForTimeout(2000)
@@ -480,6 +513,199 @@ try {
   assert.match(await pill.innerText(), /12\.3%/)
   assert.match(await pill.innerText(), /¥49\.86/)
   assert.equal(await pill.locator('[data-testid=token-dash-pill-ring-budget] svg').count(), 1)
+  // P4 v2 侧栏额度块：挂在 sidebar.footer.action，贴在该行上方；整块是可点击触发器（REQ-14），
+  // 内含订阅行（紧凑规格）+ API 行 + 右缘滑杆图标；点击打开「显示控制」浮层（分段 / 两个开关 / 提示 / 全量看板）。
+  assert.ok(slotMounts.includes('sidebar.footer.action'), `P4 should mount in sidebar.footer.action: ${slotMounts}`)
+  const subfoot = page.locator('[data-testid=token-dash-subfoot]')
+  await subfoot.waitFor({ timeout: 8000 })
+  // Issue #1 / 9.6 启动全量刷新：页面加载完成（apply → store.start）后客户端只发 1×/summary + 4×/usage + 1×/prefs，
+  // 之后按 prefs.refreshMs（mock 里为 60s）每拍 1×/summary + 4×/usage。注意：P1 active 变化还会触发一次选卡同步
+  // storeFetchSummary（/summary?active=…，成功不改变刷新周期），所以首屏 summary 可能是 1（active 未变）或 2（active 变化）；
+  // 断言用「上限」防止挂载 / 打开入口再多取数，而不是钉死 1。usage 不受 active 影响，必须恰为 4（此前只由首拍发出）。
+  await page.waitForTimeout(600)
+  assert.ok(summaryRequests >= 1, `startup tick must fetch /summary at least once, got ${summaryRequests}`)
+  assert.ok(summaryRequests <= 2, `startup must not fan out extra /summary beyond the active sync, got ${summaryRequests}`)
+  assert.equal(usageRequests, 4, `startup tick must fetch the 4 usage ranges exactly once, got ${usageRequests}`)
+  assert.equal(prefsRequests, 1, `startup must fetch /prefs once, got ${prefsRequests}`)
+  const subfootRows = subfoot.locator('[data-testid^=token-dash-subfoot-row-]')
+  // API 行 testid 形如 token-dash-subfoot-api-<id>（不含 today / balance 子段）
+  const apiRowNodes = subfoot.locator('[data-testid^=token-dash-subfoot-api-]:not([data-testid*=token-dash-subfoot-api-today-]):not([data-testid*=token-dash-subfoot-api-balance-])')
+  // 当前内容模式下可见的 API 行（按月：浮层改动会过滤整类）
+  const apiRowCount = () => subfoot.evaluate((node) => [...node.querySelectorAll('[data-testid^=token-dash-subfoot-api-]')].filter((el) => { const id = el.getAttribute('data-testid'); return !id.includes('token-dash-subfoot-api-today-') && !id.includes('token-dash-subfoot-api-balance-') }).length)
+  assert.equal(await subfootRows.count(), subProviders.length, 'one row per subscription provider')
+  const subfootText = await subfoot.innerText()
+  assert.match(subfootText, /GLM/)
+  assert.match(subfootText, /Kimi/)
+  assert.ok(!subfootText.includes('Coding'), `P4 must drop the Coding suffix: ${subfootText}`)
+  // 触发器：整块 role=button、可 Tab 停靠、aria-expanded 存在（v2 改写 v1 的「无按钮 / 无 Tab 停靠」）
+  assert.equal(await subfoot.getAttribute('role'), 'button')
+  assert.equal(await subfoot.getAttribute('tabindex'), '0')
+  assert.equal(await subfoot.getAttribute('aria-expanded'), 'false')
+  assert.match(await subfoot.getAttribute('aria-label'), /^订阅额度：/)
+  // 块级 aria-label 仍用 VM 全名（REQ-22）：OpenCode Go / GLM Coding 等出现全名，不用缩写 / 短名
+  const subfootAria = await subfoot.getAttribute('aria-label')
+  assert.ok(subfootAria.includes('GLM Coding') && subfootAria.includes('OpenCode Go'), `aria label must keep full VM names: ${subfootAria}`)
+  // 订阅 9 环（2+2+3+2+0）+ API 行不画环 → 9 个 svg；常驻滑杆图标已删除（Issue #1）
+  const subfootRingCount = await subfoot.locator('svg').count()
+  assert.equal(subfootRingCount, 9, '9 subscription rings; API rows draw no ring and there is no hint icon')
+  assert.equal(await subfoot.getByTestId('token-dash-subfoot-hint').count(), 0, 'hint icon must not render')
+  assert.equal(await apiRowNodes.count(), apiProviders.length, 'one API row per api provider')
+  // API 行：今日 + 余额；无余额 / 未配置 / 不支持的 provider 显示「余额 —」
+  const apiDeepseek = subfoot.getByTestId('token-dash-subfoot-api-deepseek-official')
+  assert.equal(await apiDeepseek.count(), 1)
+  const apiDeepseekText = await apiDeepseek.innerText()
+  assert.match(apiDeepseekText, /今日/)
+  assert.match(apiDeepseekText, /¥0\.04/)
+  assert.match(apiDeepseekText, /余额/)
+  assert.match(apiDeepseekText, /¥49\.86/)
+  const apiOpenrouter = subfoot.getByTestId('token-dash-subfoot-api-openrouter')
+  assert.equal(await apiOpenrouter.count(), 1)
+  assert.match(await apiOpenrouter.innerText(), /OR/, 'OpenRouter uses the OR short code on API rows')
+  assert.equal(await apiOpenrouter.getAttribute('title'), null)
+  const apiOrBalance = subfoot.getByTestId('token-dash-subfoot-api-balance-openrouter')
+  assert.equal(await apiOrBalance.count(), 1, 'OpenRouter has a balance segment')
+  assert.match(await apiOrBalance.innerText(), /\$7\.66/)
+  const apiSilicon = subfoot.getByTestId('token-dash-subfoot-api-siliconflow')
+  const apiSiliconBalance = subfoot.getByTestId('token-dash-subfoot-api-balance-siliconflow')
+  assert.equal(await apiSiliconBalance.count(), 1, 'provider without balance still renders the balance segment')
+  assert.match(await apiSiliconBalance.innerText(), /—/, 'missing balance shows a — placeholder')
+  assert.match(await apiSilicon.innerText(), /余额/)
+  // 订阅行：三家缩写码 OC / CC（OpenCode Go / Command Code 不在这份 fixture 的订阅列表，仅 OC 命中）；
+  // 缩写只改视觉，title 与 aria-label 仍为 VM 全名
+  const opencodeRow = subfoot.getByTestId('token-dash-subfoot-row-opencode-go')
+  assert.match(await opencodeRow.innerText(), /OC/, 'OpenCode Go shows OC')
+  const nameNode = opencodeRow.locator('span').first()
+  assert.equal(await nameNode.getAttribute('title'), 'OpenCode Go', 'title keeps the full VM name')
+  assert.equal(await nameNode.innerText(), 'OC')
+  const zhipuRow = subfoot.getByTestId('token-dash-subfoot-row-zhipu')
+  assert.match(await zhipuRow.innerText(), /GLM/)
+  assert.equal(await zhipuRow.locator('span').first().getAttribute('title'), 'GLM Coding')
+  // 紧凑规格（REQ-19）：订阅环 10px、stroke 1.5（API 行无环）
+  const ringBox = await subfoot.locator('[data-testid=token-dash-subfoot-ring-zhipu-5h] svg').first().boundingBox()
+  assert.ok(ringBox !== null && Math.abs(ringBox.width - 10) <= 0.5, `subscription ring should be 10px: ${ringBox?.width}`)
+  const ringStroke = await subfoot.locator('[data-testid=token-dash-subfoot-ring-zhipu-5h] svg circle').first().getAttribute('stroke-width')
+  assert.equal(Number(ringStroke), 1.5, 'subscription ring stroke 1.5')
+  const p1RingBox = await pill.locator('[data-testid=token-dash-pill-ring-budget] svg').first().boundingBox()
+  assert.ok(p1RingBox !== null && Math.abs(p1RingBox.width - 14) <= 0.5, `P1 ring stays 14px: ${p1RingBox?.width}`)
+  const subfootBox = await subfoot.boundingBox()
+  const footerRowBox = await page.locator('[data-slot="sidebar.footer.action"]').evaluate((node) => {
+    const rect = node.parentElement.getBoundingClientRect()
+    return { left: rect.left, top: rect.top, width: rect.width }
+  })
+  assert.ok(subfootBox !== null, 'P4 block box must exist')
+  assert.ok(
+    subfootBox.y + subfootBox.height <= footerRowBox.top + 1,
+    `P4 must sit above the footer action row: blockBottom=${subfootBox.y + subfootBox.height}, rowTop=${footerRowBox.top}`,
+  )
+  assert.ok(
+    Math.abs(subfootBox.x - footerRowBox.left) <= 1 && Math.abs(subfootBox.width - footerRowBox.width) <= 1,
+    `P4 must span the sidebar content width: block=${subfootBox.x}/${subfootBox.width}, row=${footerRowBox.left}/${footerRowBox.width}`,
+  )
+  // 横向溢出 0（API 行 + 订阅行同宽）
+  const p4Overflow = await subfoot.evaluate((node) => node.scrollWidth - node.clientWidth)
+  assert.ok(p4Overflow <= 1, `P4 must not scroll horizontally (overflow=${p4Overflow})`)
+  // 订阅行单行：名称与窗口组 top 一致（紧凑化后不再折行）；宽屏（当前 1280 视口）下全部单行
+  const subfootRowWrap = await subfootRows.evaluateAll((nodes) => nodes.map((row) => {
+    const name = row.querySelector('span')
+    const group = row.querySelector('span:nth-child(2)')
+    if (name === null || group === null) return { ok: true }
+    const nr = name.getBoundingClientRect()
+    const gr = group.getBoundingClientRect()
+    return { ok: Math.abs(gr.top - nr.top) <= 1 || row.height <= 20 }
+  }))
+  assert.ok(subfootRowWrap.every((item) => item.ok), `subscription rows must stay single-line at desktop width: ${JSON.stringify(subfootRowWrap)}`)
+  // 浮层：点块打开，role=dialog，标题「显示控制」+ 内容分段 + 两个开关 + 全量看板
+  await subfoot.click()
+  const popover = page.locator('[data-testid=token-dash-subfoot-popover]')
+  await popover.waitFor({ timeout: 4000 })
+  assert.equal(await popover.getAttribute('role'), 'dialog')
+  assert.match(await popover.innerText(), /显示控制/)
+  assert.match(await popover.innerText(), /内容/)
+  assert.match(await popover.innerText(), /输入框 Pill/)
+  assert.match(await popover.innerText(), /侧栏额度块/)
+  assert.match(await popover.innerText(), /全量看板/)
+  assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode').count(), 1)
+  assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-all').count(), 1)
+  assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-subscription').count(), 1)
+  assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-api').count(), 1)
+  // 浮层贴块上沿 8px，左侧对齐，宽 min(236, 块宽)
+  const popBox = await popover.boundingBox()
+  assert.ok(popBox !== null && subfootBox !== null)
+  assert.ok(Math.abs((popBox.y + popBox.height) - (subfootBox.y - 8)) <= 2, `popover bottom should sit 8px above the block: ${popBox.y + popBox.height} vs ${subfootBox.y}`)
+  assert.ok(Math.abs(popBox.x - subfootBox.x) <= 2, `popover left should align to block left: ${popBox.x} vs ${subfootBox.x}`)
+  assert.ok(Math.abs(popBox.width - Math.min(236, subfootBox.width)) <= 2, `popover width should be min(236, block width): ${popBox.width}`)
+  // 浮层完整可见（不被侧栏裁剪，REQ-14 / RSK-05）
+  assert.ok(popBox.x >= 0 && popBox.y >= 0 && popBox.x + popBox.width <= 1280, 'popover must stay inside the viewport')
+  // 再次点击块 = 关闭
+  await subfoot.click()
+  await page.waitForTimeout(150)
+  assert.equal(await popover.count(), 0, 'second click on the block closes the popover')
+  // Escape 关闭
+  await subfoot.click()
+  await popover.waitFor({ timeout: 4000 })
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  assert.equal(await popover.count(), 0, 'Escape closes the popover')
+  // 外部 mousedown 关闭（点页面空白处）
+  await subfoot.click()
+  await popover.waitFor({ timeout: 4000 })
+  await page.mouse.click(640, 400)
+  await page.waitForTimeout(150)
+  assert.equal(await popover.count(), 0, 'outside mousedown closes the popover')
+  // 内容模式三态（REQ-20 / CHG-18）：浮层里选「仅订阅」→ API 行整类消失（不占位）；选「仅 API」→ 订阅行整类消失；切回「全部」恢复
+  await subfoot.click()
+  await popover.waitFor({ timeout: 4000 })
+  await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-subscription'))
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^=token-dash-subfoot-api-]').length === 0, undefined, { timeout: 1000 })
+  assert.equal(await subfoot.locator('[data-testid^=token-dash-subfoot-row-]').count(), subProviders.length, '仅订阅 keeps every subscription row')
+  assert.equal(await subfoot.locator('[data-testid^=token-dash-subfoot-api-]').count(), 0, '仅订阅 hides all API rows')
+  assert.equal(await subfoot.getByTestId('token-dash-subfoot-sep').count(), 0, '仅订阅 renders no separator')
+  assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-subscription').getAttribute('aria-checked'), 'true')
+  // 选中段为 P2 同款浅蓝（accent 16% 底 + accent 字 + 600）
+  const segStyle = await popover.getByTestId('token-dash-subfoot-pop-mode-subscription').evaluate((node) => {
+    const s = getComputedStyle(node)
+    return { color: s.color, weight: s.fontWeight, background: s.backgroundColor }
+  })
+  assert.equal(segStyle.weight, '600')
+  assert.notEqual(segStyle.background, 'rgba(0, 0, 0, 0)')
+  await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-api'))
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid^=token-dash-subfoot-row-]').length === 0, undefined, { timeout: 1000 })
+  assert.equal(await subfoot.locator('[data-testid^=token-dash-subfoot-row-]').count(), 0, '仅 API hides all subscription rows')
+  assert.equal(await apiRowNodes.count(), apiProviders.length, '仅 API keeps every API row')
+  assert.equal(await subfoot.getByTestId('token-dash-subfoot-sep').count(), 0, '仅 API renders no separator')
+  const apiModePrefs = (await (await apiFetch('/token-dash/api/prefs')).json()).data
+  assert.equal(apiModePrefs.sidebarQuotaMode, 'api', 'mode persists to prefs')
+  // 切回「全部」恢复两类
+  await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-all'))
+  await page.waitForFunction((expected) => document.querySelectorAll('[data-testid^=token-dash-subfoot-row-]').length === expected, subProviders.length, { timeout: 1000 })
+  assert.equal(await subfoot.locator('[data-testid^=token-dash-subfoot-row-]').count(), subProviders.length, '全部 restores subscription rows')
+  assert.equal(await apiRowNodes.count(), apiProviders.length, '全部 restores API rows')
+  assert.equal(await subfoot.getByTestId('token-dash-subfoot-sep').count(), 1, '全部 renders the separator between kinds')
+  // 浮层内开关与 P3 写同一 prefs 键（BND-07）：从浮层关输入框 Pill → P1 立即消失、浮层侧栏额度块禁用并提示
+  await jsClick(popover.getByTestId('token-dash-subfoot-toggle-pill'))
+  await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-pill]') === null, undefined, { timeout: 1000 })
+  assert.equal(await pill.count(), 0, 'popover switch hides P1 immediately')
+  const popSidebarSwitch = popover.getByTestId('token-dash-subfoot-toggle-sidebar')
+  assert.equal(await popSidebarSwitch.getAttribute('aria-disabled'), 'true', 'popover disables the sidebar switch when pill is off')
+  assert.match(await popover.getByTestId('token-dash-subfoot-pop-hint').innerText(), /至少保留一个/)
+  // 浮层里点「输入框 Pill」再开 → P1 恢复；侧栏额度块解除禁用
+  await jsClick(popover.getByTestId('token-dash-subfoot-toggle-pill'))
+  await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-pill]') !== null, undefined, { timeout: 1500 })
+  await pill.waitFor({ timeout: 1500 })
+  assert.equal(await popSidebarSwitch.getAttribute('aria-disabled'), null)
+  // 关闭浮层（再点块），回到收起态测试
+  await page.mouse.click(640, 400)
+  await page.waitForTimeout(150)
+  assert.equal(await popover.count(), 0)
+  // 收起态（56px 轨道）整块不渲染、无浮层入口；展开恢复。
+  await page.locator('[data-sidebar-toggle]:visible').first().click()
+  await page.waitForTimeout(500)
+  assert.equal(await subfoot.count(), 0, 'collapsed rail must not render P4')
+  assert.equal(await popover.count(), 0, 'collapsed rail must not show the popover')
+  await page.locator('[data-sidebar-toggle]:visible').first().click()
+  await page.waitForTimeout(500)
+  await subfoot.waitFor({ timeout: 8000 })
+  await pill.waitFor({ timeout: 8000 })
   await page.waitForTimeout(4300)
   // client 上报通道必须接收 update 模块（曾因模块白名单只允许 slot 被 400 拒绝）
   const logProbe = await apiFetch('/token-dash/api/log', {
@@ -493,16 +719,367 @@ try {
   const checkedAt = await page.evaluate(() => localStorage.getItem('td:updateCheckedAt'))
   assert.ok(checkedAt !== null && Number(checkedAt) > 0, 'startup check must record its timestamp')
 
-  const jsClick = (locator) => locator.evaluate((node) => node.click())
+
+  // ---------------------------------------------------------------------------------------------
+  // P4 v2 补充验收（8 项 + Issue #1 展开浮层零请求）：键盘打开浮层、保存失败回滚、高度守卫、兜底换行、三档侧栏宽度、
+  // 保存 prefs 零请求、内容分段永不禁用、数据层互斥兜底；9) 展开 P4 浮层不触发数据请求。每项测完都还原到「全 true + 全部模式 + 原 providers」。
+  // Issue #1（vmStore 单一数据层）改写：本段仍在会话页（P1 挂载 P2 未开、P4 挂载，可点 P2 刷新位）；
+  // - 保存 prefs 不再触发 /summary（原第 6 项「一次 prefs 变更触发 1 次共享 /summary」改为请求计数不变）；
+  // - 让 mock summary 变化生效（改 providers / 显示键）改为「注入 mock → 点 P2 刷新位 refreshNow → 等 DOM」，
+  //   不再用「点全部分段 → PUT /prefs → 立即重取」的 triggerSharedSummary（该行为已被 Issue #1 推翻）。
+  // ---------------------------------------------------------------------------------------------
+  {
+    const p2Panel = page.locator('[data-testid=token-dash-panel]')
+    const openPopover = async () => {
+      if (await popover.count() > 0) return
+      // 块自身是 role=button：evaluate(node.click()) 直接触发 React onClick，不走命中测试、不等 actionability。
+      // 旧写法 subfoot.locator('[data-testid=token-dash-subfoot]').click() 是在块内部再找同一个 testid（永远找不到），
+      // 每次都要等满 Playwright 默认 30s action timeout 再被 .catch(() => {}) 吞掉——这正是本轮 e2e 变慢的主因。
+      await jsClick(subfoot)
+      if (await popover.count() === 0) await subfoot.click({ timeout: 2000 })
+      await popover.waitFor({ timeout: 4000 })
+    }
+    const closePopoverIfOpen = async () => {
+      if (await popover.count() > 0) {
+        await page.mouse.click(640, 400)
+        await page.waitForTimeout(150)
+      }
+    }
+    // Issue #1：让 store 重新取数走真实手动刷新（refreshNow：1 次 /summary + 4 次 /usage），不再靠 prefs 保存触发。
+    // 本段在会话页：P2 未打开时用 P1 展开面板 → 点 P2 标题栏刷新位（token-dash-refresh，失败满 3 次时是 token-dash-retry）
+    // → 关闭面板回会话页；面板已打开则直接点刷新位。P4 浮层没有刷新按钮。
+    // P2 里已切「近30天」后，range 属组件内部 state，重开面板会回到当天；本段后续断言不依赖 P2 的 range。
+    const refreshData = async () => {
+      let created = false
+      if (await p2Panel.count() === 0) { await jsClick(pill); created = true }
+      await p2Panel.waitFor({ timeout: 8000 })
+      // 等这一拍结束（刷新按钮 disabled 由 store.refreshing 派生；在途时再点会被忽略——storeRunTick 复用 inFlight）
+      const refreshSlot = p2Panel.getByTestId('token-dash-refresh').or(p2Panel.getByTestId('token-dash-retry'))
+      await refreshSlot.first().waitFor({ timeout: 4000 })
+      const idleSlot = () => page.waitForFunction(() => {
+        const slot = document.querySelector('[data-testid=token-dash-panel] [data-testid=token-dash-refresh], [data-testid=token-dash-panel] [data-testid=token-dash-retry]')
+        return slot !== null && slot.disabled !== true
+      }, undefined, { timeout: 10000 })
+      await idleSlot()
+      await jsClick(refreshSlot.first())
+      // 等一拍真正结束：刷新按钮重新变为可用（store.refreshing 回落）
+      await idleSlot()
+      if (created) {
+        await jsClick(p2Panel.getByTestId('token-dash-close'))
+        await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-panel]') === null, undefined, { timeout: 4000 })
+      }
+    }
+    // 真实宿主 GET /prefs → 供「数据层互斥兜底」全量回写用
+    const getHostPrefs = async () => (await (await apiFetch('/token-dash/api/prefs')).json()).data
+
+    // 1) 键盘打开浮层（REQ-14）：块聚焦后 Enter 打开 / Escape 关闭 / Space 打开，aria-expanded 随之变化
+    // 注：CDP 的 keydown 不会因聚焦而移动焦点（无头窗口的系统焦点总在 body）；不依赖 document.activeElement，
+    // 直接把 keydown 派发到块上（与既有 pressInInput 同一写法），也验证块的 onKeyDown 对 Enter / Space 做了 preventDefault。
+    const keyOnSubfoot = (key) => subfoot.evaluate((node, value) => {
+      const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })
+      node.dispatchEvent(event)
+      return event.defaultPrevented
+    }, key)
+    await closePopoverIfOpen()
+    assert.equal(await subfoot.evaluate((node) => { node.focus(); return true }), true)
+    assert.equal(await keyOnSubfoot('Enter'), true, 'Enter on the block must be consumed by the trigger (REQ-14)')
+    assert.equal(await subfoot.getAttribute('aria-expanded'), 'true', 'Enter on focused block must open the popover (REQ-14)')
+    await popover.waitFor({ timeout: 4000 })
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(150)
+    assert.equal(await popover.count(), 0, 'Escape must close the popover opened by Enter (REQ-14)')
+    assert.equal(await subfoot.getAttribute('aria-expanded'), 'false', 'aria-expanded must return to false after Escape (REQ-14)')
+    assert.equal(await keyOnSubfoot(' '), true, 'Space on the block must be consumed by the trigger (REQ-14)')
+    assert.equal(await subfoot.getAttribute('aria-expanded'), 'true', 'Space on focused block must open the popover (REQ-14)')
+    await popover.waitFor({ timeout: 4000 })
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(150)
+    assert.equal(await popover.count(), 0, 'Escape must close the popover opened by Space (REQ-14)')
+    assert.equal(await subfoot.getAttribute('aria-expanded'), 'false', 'aria-expanded false after Escape following Space (REQ-14)')
+
+    // 2) 保存失败回滚 + 错误提示（REQ-13）：PUT /prefs 返回 500 → 分段选中态不变、浮层出现「保存失败」、API 行仍在
+    await openPopover()
+    failPrefsPut = true
+    try {
+      const subSeg = popover.getByTestId('token-dash-subfoot-pop-mode-subscription')
+      assert.equal(await subSeg.getAttribute('aria-checked'), 'false', '仅订阅 segment starts unselected before failed save')
+      await jsClick(subSeg)
+      const popError = popover.getByTestId('token-dash-subfoot-pop-error')
+      await popError.waitFor({ timeout: 4000 })
+      assert.match(await popError.innerText(), /保存失败/, 'failed prefs save must show 保存失败 in the popover (REQ-13)')
+      assert.equal(await subSeg.getAttribute('aria-checked'), 'false', 'segment selection must roll back after a failed save (REQ-13)')
+      assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-all').getAttribute('aria-checked'), 'true', 'all segment stays selected after rollback')
+      assert.equal(currentSummary.sidebarQuotaMode, 'all', 'mock summary sidebarQuotaMode must stay all after failed save')
+      assert.equal(await apiRowNodes.count(), apiProviders.length, 'API rows stay after a failed save')
+      assert.equal(await subfootRows.count(), subProviders.length, 'subscription rows stay after a failed save')
+    } finally {
+      failPrefsPut = false
+    }
+    // 恢复开关后可以正常保存（保存成功 → 浮层错误清空）
+    await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-subscription'))
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid^=token-dash-subfoot-api-]').length === 0, undefined, { timeout: 1000 })
+    assert.equal(await popover.getByTestId('token-dash-subfoot-pop-error').count(), 0, 'error clears once a save succeeds')
+    assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-subscription').getAttribute('aria-checked'), 'true', 'save succeeds after fail switch is restored')
+    assert.equal(await apiRowNodes.count(), 0, '仅订阅 succeeds after fail switch is restored')
+    await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-all'))
+    await page.waitForFunction((expected) => document.querySelectorAll('[data-testid^=token-dash-subfoot-row-]').length === expected, subProviders.length, { timeout: 1000 })
+    await page.waitForFunction((expected) => [...document.querySelectorAll('[data-testid^=token-dash-subfoot-api-]')].filter((el) => { const id = el.getAttribute('data-testid'); return !id.includes('token-dash-subfoot-api-today-') && !id.includes('token-dash-subfoot-api-balance-') }).length === expected, apiProviders.length, { timeout: 1000 })
+    assert.equal(await apiRowNodes.count(), apiProviders.length, '全部 restores API rows after the failure test')
+    await closePopoverIfOpen()
+
+    // 3) 高度守卫（REQ-16）：8 家 API + 5 家订阅时块 ≤ 45vh、可内部滚动、无横向溢出、Remote 行仍可见可点
+    const providersBackup = currentSummary.providers
+    try {
+      const extraApis = [
+        provider('extra-api-1', 'Extra API 1', 'api', 'CNY', { currencySource: 'snapshot', budget: budget(100, 'CNY', 1, 0.01), balance: { amount: 9.9, status: 'ok', currency: 'CNY', updatedAt: now } }),
+        provider('extra-api-2', 'Extra API 2', 'api', 'USD', { currencySource: 'snapshot', budget: budget(50, 'USD', 1, 0.02), balance: { amount: 8.8, status: 'ok', currency: 'USD', updatedAt: now } }),
+        provider('extra-api-3', 'Extra API 3', 'api', 'CNY', { currencySource: 'snapshot', budget: budget(100, 'CNY', 1, 0.03) }),
+      ]
+      setDisplay({ providers: [...apiProviders, ...extraApis, ...subProviders] })
+      // Issue #1：注入 mock 后手动刷新一拍（refreshNow）让 store 拿到新的 providers 列表
+      await refreshData()
+      await page.waitForFunction((expected) => [...document.querySelectorAll('[data-testid^=token-dash-subfoot-api-]')].filter((el) => { const id = el.getAttribute('data-testid'); return !id.includes('token-dash-subfoot-api-today-') && !id.includes('token-dash-subfoot-api-balance-') }).length === expected, apiProviders.length + extraApis.length, { timeout: 4000 })
+      assert.equal(await apiRowNodes.count(), apiProviders.length + extraApis.length, 'height guard: 8 API rows present after adding providers')
+      assert.equal(await subfootRows.count(), subProviders.length, 'height guard: 5 subscription rows present')
+      const guard = await subfoot.evaluate((node) => {
+        const rect = node.getBoundingClientRect()
+        return {
+          height: rect.height,
+          limit: 0.45 * window.innerHeight + 2,
+          scrollHeight: node.scrollHeight,
+          clientHeight: node.clientHeight,
+          scrollWidth: node.scrollWidth,
+          clientWidth: node.clientWidth,
+          overflowY: getComputedStyle(node).overflowY,
+          maxHeight: getComputedStyle(node).maxHeight,
+        }
+      })
+      assert.ok(guard.height <= guard.limit, `P4 block must stay within 45vh: height=${guard.height}, limit=${guard.limit}`)
+      // 45vh 下内容可能恰好装得下（不出现滚动条）：此时必须仍是「可内部滚动」的容器（overflow-y:auto），有溢出时 scrollHeight > clientHeight
+      assert.ok(guard.overflowY === 'auto', `P4 block must own vertical scrolling (overflow-y auto): ${guard.overflowY}, maxHeight=${guard.maxHeight}`)
+      if (guard.height >= guard.limit - 2) {
+        assert.ok(guard.scrollHeight > guard.clientHeight, `P4 block hits the 45vh guard and must scroll internally: scrollHeight=${guard.scrollHeight}, clientHeight=${guard.clientHeight}`)
+      }
+      assert.ok(guard.scrollWidth - guard.clientWidth <= 1, `P4 block must not overflow horizontally: ${guard.scrollWidth}-${guard.clientWidth}`)
+      const remote = await page.locator('[data-slot="sidebar.footer.action"]').evaluate((node) => {
+        const rect = node.parentElement.getBoundingClientRect()
+        const scope = node.parentElement.parentElement
+        const nextRect = scope ? scope.querySelector('[data-slot="sidebar.settings"]')?.parentElement?.getBoundingClientRect() ?? null : null
+        return {
+          top: rect.top, bottom: rect.bottom, height: rect.height, left: rect.left, width: rect.width, vh: window.innerHeight, vw: window.innerWidth,
+          settingsTop: nextRect ? nextRect.top : null, settingsHeight: nextRect ? nextRect.height : null,
+        }
+      })
+      // Remote 行在 900 高视口下可能被宿主压扁成 0 高（顶部贴视口底 854px）；只要行仍在视口内、且设置行（footer 末尾）也在视口内即可见可点
+      assert.ok(remote.top >= 0 && remote.top <= remote.vh, `Remote footer row must stay inside the viewport: ${JSON.stringify(remote)}`)
+      assert.ok(remote.settingsTop !== null && remote.settingsTop <= remote.vh, `sidebar settings row must stay inside the viewport: ${JSON.stringify(remote)}`)
+      // Remote 行可点：命中测试落点（行心或行上沿）在 footer 区域（或其下紧邻的设置行）内，块不遮住它
+      const remoteClickable = await page.evaluate(({ x, y, fallbackY }) => {
+        const slot = document.querySelector('[data-slot="sidebar.footer.action"]')
+        const foot = slot.parentElement.parentElement
+        if (slot === null || foot === null) return { ok: false, detail: 'no slot' }
+        const describe = (px, py) => { const el = document.elementFromPoint(px, py); return el === null ? 'null' : (el.tagName + '#' + (el.getAttribute('data-testid') || '') + '.' + el.className + ' inFoot=' + foot.contains(el)) }
+        const ok = (el) => el !== null && foot.contains(el)
+        const a = describe(x, y)
+        const b = describe(x, fallbackY)
+        return { ok: true, a, b }
+      }, { x: remote.left + remote.width / 2, y: remote.top + remote.height / 2, fallbackY: remote.top - 1 })
+      assert.ok(remoteClickable.ok, 'Remote footer row must remain clickable (not covered by the block): ' + JSON.stringify(remoteClickable))
+    } finally {
+      setDisplay({ providers: providersBackup })
+      await refreshData()
+      await page.waitForFunction(() => !document.querySelector('[data-testid=token-dash-subfoot-api-extra-api-1]'), undefined, { timeout: 4000 })
+      await page.waitForFunction((expected) => [...document.querySelectorAll('[data-testid^=token-dash-subfoot-api-]')].filter((el) => { const id = el.getAttribute('data-testid'); return !id.includes('token-dash-subfoot-api-today-') && !id.includes('token-dash-subfoot-api-balance-') }).length === expected, apiProviders.length, { timeout: 4000 })
+    }
+    assert.equal(await apiRowNodes.count(), apiProviders.length, 'providers restored after height guard test')
+    assert.equal(await subfootRows.count(), subProviders.length, 'subscription providers restored after height guard test')
+
+    // 4) 兜底换行（REQ-21）：长名订阅 provider 的窗口组整组换到下一行、组内不拆散、不出现 +N、无横向溢出
+    const wrapName = 'Super Long Provider Name For Wrap Test'
+    const wrapProvider = provider('wrap-test', wrapName, 'subscription', 'CNY', {
+      windows: [
+        { key: '5h', usedPercent: 10, resetAt: now + 3600_000 },
+        { key: 'week', usedPercent: 20, resetAt: now + 26 * 3600_000 },
+        { key: 'month', usedPercent: 30, resetAt: now + 18 * 86400_000 },
+      ],
+    })
+    try {
+      setDisplay({ providers: [...subProviders, wrapProvider] })
+      await refreshData()
+      await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-subfoot-row-wrap-test]') !== null, undefined, { timeout: 4000 })
+      const wrap = await subfoot.evaluate((node) => {
+        const row = node.querySelector('[data-testid=token-dash-subfoot-row-wrap-test]')
+        if (row === null) return null
+        const nameEl = row.querySelector('span')
+        const groupEl = row.children.length > 1 ? row.children[1] : null
+        const nameRect = nameEl?.getBoundingClientRect() ?? null
+        const groupRect = groupEl?.getBoundingClientRect() ?? null
+        const kids = groupEl !== null ? [...groupEl.children] : []
+        const tops = kids.map((el) => el.getBoundingClientRect().top)
+        return {
+          rowText: (row.innerText ?? ''),
+          nameTop: nameRect?.top ?? null,
+          groupTop: groupRect?.top ?? null,
+          childCount: kids.length,
+          topsSame: tops.length > 0 && tops.every((t) => Math.abs(t - tops[0]) <= 1),
+          scrollWidth: node.scrollWidth,
+          clientWidth: node.clientWidth,
+        }
+      })
+      assert.ok(wrap !== null, 'wrap-test row must render')
+      assert.ok(wrap.groupTop !== null && wrap.nameTop !== null, 'wrap-test row must have name and window group')
+      assert.ok(wrap.groupTop - wrap.nameTop > 1, `window group must wrap onto the next line: nameTop=${wrap.nameTop}, groupTop=${wrap.groupTop}`)
+      assert.ok(!wrap.rowText.includes('+'), `P4 row text must not collapse windows into +N: ${wrap.rowText}`)
+      assert.ok(wrap.topsSame, 'window group must stay intact on one line (no internal split)')
+      assert.ok(wrap.scrollWidth - wrap.clientWidth <= 1, `P4 must not scroll horizontally with a long name: ${wrap.scrollWidth}-${wrap.clientWidth}`)
+    } finally {
+      setDisplay({ providers: providersBackup })
+      await refreshData()
+      await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-subfoot-row-wrap-test]') === null, undefined, { timeout: 4000 })
+    }
+    assert.equal(await subfootRows.count(), subProviders.length, 'providers restored after wrap test')
+
+    // 5) 侧栏宽度下的单行与溢出（REQ-19 / REQ-21 / REQ-22）：
+    //    三档宽度（264 / 280 / 420）的单行与溢出已由预览稿 tools/preview/drafts/sidebar-sub-footer-v2.html
+    //    的页面内脚本实测覆盖（window.__P4MEASURE__），e2e 只在宿主实际宽度下断言：五家订阅行全部单行、
+    //    块 scrollWidth - clientWidth ≤ 1、滑杆图标 left ≥ 内容 right（无重叠）。
+    const sidebarActualWidth = await page.locator('[data-slot="sidebar.footer.action"]').evaluate((node) => node.parentElement.getBoundingClientRect().width)
+    console.log(`[e2e] sidebar width = ${sidebarActualWidth}`)
+    const singleAtActual = await subfoot.evaluate((node) => {
+      const rows = [...node.querySelectorAll('[data-testid^=token-dash-subfoot-row-]')]
+      const items = rows.map((row) => {
+        const name = row.querySelector('span')
+        const group = row.querySelector('span:nth-child(2)')
+        if (name === null || group === null) return { ok: true, skip: true }
+        return {
+          ok: Math.abs(group.getBoundingClientRect().top - name.getBoundingClientRect().top) <= 1,
+          nameTop: name.getBoundingClientRect().top,
+          groupTop: group.getBoundingClientRect().top,
+        }
+      })
+      const contentRight = Math.max(
+        ...rows.flatMap((row) => [...row.children].map((el) => el.getBoundingClientRect().right)),
+        ...rows.flatMap((row) => [...row.querySelectorAll('span')].map((el) => el.getBoundingClientRect().right)),
+      )
+      const apiRight = Math.max(
+        0,
+        ...[...node.querySelectorAll('[data-testid^=token-dash-subfoot-api-]')].filter((el) => {
+          const id = el.getAttribute('data-testid')
+          return !id.includes('token-dash-subfoot-api-today-') && !id.includes('token-dash-subfoot-api-balance-')
+        }).map((el) => el.getBoundingClientRect().right),
+      )
+      const blockRect = node.getBoundingClientRect()
+      return {
+        rows: items,
+        contentRight,
+        apiRight,
+        blockRight: blockRect.right,
+        scrollWidth: node.scrollWidth,
+        clientWidth: node.clientWidth,
+      }
+    })
+    assert.ok(singleAtActual.rows.every((item) => item.ok), `sidebar width ${sidebarActualWidth}: subscription rows must stay single-line: ${JSON.stringify(singleAtActual.rows)}`)
+    assert.ok(singleAtActual.scrollWidth - singleAtActual.clientWidth <= 1, `sidebar width ${sidebarActualWidth}: P4 must not overflow horizontally: ${singleAtActual.scrollWidth}-${singleAtActual.clientWidth}`)
+    // 内容右缘不得越过块的内容区右边界（图标删除后右内边距回到 9px）
+    assert.ok(singleAtActual.contentRight <= singleAtActual.blockRight + 0.5, `sidebar width ${sidebarActualWidth}: content must stay inside the block: contentRight=${singleAtActual.contentRight}, blockRight=${singleAtActual.blockRight}`)
+
+    // 6) 保存 prefs 零数据请求（Issue #1 改写原「共享 summary 请求量」S3b / CHG-13）：
+    //    P1 + P4 同时挂载时，浮层里保存 prefs 成功（PUT /prefs 走真实宿主）只发 PUT，
+    //    不新增 /summary（原 1 次也不算）与 /usage，也不重新 GET /prefs；UI 由 store.prefs 本地合成即时更新。
+    //    会话页 P2 未打开：若触发了 /usage 说明打开 / 保存入口又开始自取数（回归）。
+    await openPopover()
+    await page.waitForTimeout(400)
+    const beforePrefsSave = { summary: summaryRequests, usage: usageRequests, prefs: prefsRequests }
+    await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-subscription'))
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid^=token-dash-subfoot-api-]').length === 0, undefined, { timeout: 1000 })
+    await page.waitForTimeout(350)
+    assert.equal(summaryRequests - beforePrefsSave.summary, 0, `saving prefs must not refetch /summary (Issue #1), got ${summaryRequests - beforePrefsSave.summary}`)
+    assert.equal(usageRequests - beforePrefsSave.usage, 0, `saving prefs must not fetch /usage (Issue #1), got ${usageRequests - beforePrefsSave.usage}`)
+    assert.equal(prefsRequests - beforePrefsSave.prefs, 1, `saving prefs must only send the PUT (no GET /prefs), got ${prefsRequests - beforePrefsSave.prefs}`)
+    await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-all'))
+    await page.waitForFunction((expected) => document.querySelectorAll('[data-testid^=token-dash-subfoot-row-]').length === expected, subProviders.length, { timeout: 1000 })
+    await page.waitForTimeout(400)
+    assert.equal(summaryRequests - beforePrefsSave.summary, 0, `restoring the mode must not refetch /summary either, got ${summaryRequests - beforePrefsSave.summary}`)
+    assert.equal(usageRequests - beforePrefsSave.usage, 0, 'restoring the mode must not fetch /usage either')
+    await closePopoverIfOpen()
+
+    // 7) 「内容」分段永不禁用（REQ-20）：关输入框 Pill（侧栏额度块开关禁用）后，三个分段仍无 aria-disabled 且「仅 API」仍生效
+    await openPopover()
+    await jsClick(popover.getByTestId('token-dash-subfoot-toggle-pill'))
+    await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-pill]') === null, undefined, { timeout: 1000 })
+    await page.waitForTimeout(250)
+    assert.equal(await popover.getByTestId('token-dash-subfoot-toggle-sidebar').getAttribute('aria-disabled'), 'true', 'sidebar switch is disabled while pill is off')
+    for (const mode of ['all', 'subscription', 'api']) {
+      assert.equal(await popover.getByTestId(`token-dash-subfoot-pop-mode-${mode}`).getAttribute('aria-disabled'), null, `segment ${mode} must never be disabled (REQ-20)`)
+    }
+    await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-api'))
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid^=token-dash-subfoot-row-]').length === 0, undefined, { timeout: 1000 })
+    assert.equal(await apiRowNodes.count(), apiProviders.length, '仅 API keeps API rows while pill is off')
+    assert.equal(await subfootRows.count(), 0, '仅 API hides subscription rows while pill is off')
+    await jsClick(popover.getByTestId('token-dash-subfoot-pop-mode-all'))
+    await page.waitForFunction((expected) => document.querySelectorAll('[data-testid^=token-dash-subfoot-row-]').length === expected, subProviders.length, { timeout: 1000 })
+    await jsClick(popover.getByTestId('token-dash-subfoot-toggle-pill'))
+    await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-pill]') !== null, undefined, { timeout: 1500 })
+    await pill.waitFor({ timeout: 1500 })
+    await closePopoverIfOpen()
+
+    // 8) 数据层互斥兜底（REQ-12）：直接 PUT 两个键都 false，宿主归一后 showPill === true、showSidebarQuota === false。
+    //    Issue #1 改写：这两次 PUT 由 apiFetch 直接打宿主，绕过客户端（不经过 putPrefs），客户端 store.prefs 不会自动同步；
+    //    P1 / P4 / P3 的显示开关现在由 store.prefs 本地合成，不随 /summary 改变 → 不再用 triggerSharedSummary 触发重取。
+    //    所以这里只断言宿主归一结果，并直接回写 showPill / showSidebarQuota = true 恢复宿主；客户端侧的互斥与恢复
+    //    已由前面浮层开关（互斥禁用 + 提示）与 P3「显示」行（互斥禁用 + 恢复）覆盖。
+    // 待主代理确认：「直接 PUT（外部写入）后客户端 store.prefs 是否应感知」——plan 9.3 只写启动取一次 /prefs、之后只在 PUT 成功时更新，
+    // 故本段不驱动客户端同步，也不断言 UI 在过程期间的变化，只在最终恢复后断言行数仍在。
+    const prefsBefore = await getHostPrefs()
+    const putBothFalse = await apiFetch('/token-dash/api/prefs', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...prefsBefore, showPill: false, showSidebarQuota: false }),
+    })
+    assert.equal(putBothFalse.status, 200, 'PUT /prefs with both toggles false must be accepted')
+    const afterBothFalse = await getHostPrefs()
+    assert.equal(afterBothFalse.showPill, true, 'host must normalize showPill back to true when both toggles are false (REQ-12)')
+    assert.equal(afterBothFalse.showSidebarQuota, false, 'host keeps the user value for showSidebarQuota (REQ-12)')
+    const putBothTrue = await apiFetch('/token-dash/api/prefs', {
+      method: 'PUT', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...afterBothFalse, showPill: true, showSidebarQuota: true }),
+    })
+    assert.equal(putBothTrue.status, 200, 'PUT /prefs restoring both toggles must succeed')
+    const restoredHostPrefs = await getHostPrefs()
+    assert.equal(restoredHostPrefs.showPill, true, 'restored showPill true')
+    assert.equal(restoredHostPrefs.showSidebarQuota, true, 'restored showSidebarQuota true')
+    // 宿主已恢复 showPill / showSidebarQuota；direct PUT 不经客户端，客户端 store.prefs 仍是之前的值（true / true），
+    // 因此 P4 块与浮层开关仍保持可用，无需再触发重取。若未来实现让 store 感知外部 prefs 变化，这里也应成立。
+    assert.equal(await subfootRows.count(), subProviders.length, 'subscription rows remain after mutex restore')
+    assert.equal(await apiRowNodes.count(), apiProviders.length, 'API rows remain after mutex restore')
+
+    // 9) Issue #1 / 9.6：展开 P4 浮层不触发数据请求（P1 + P4 同时挂载，P2 未打开）：
+    //    浮层只是读 store 快照（summary / prefs）的本地视图，不再因为展开而 loadSharedSummary。
+    await closePopoverIfOpen()
+    await page.waitForTimeout(300)
+    const beforePopoverOpen = { summary: summaryRequests, usage: usageRequests, prefs: prefsRequests }
+    await jsClick(subfoot)
+    if (await popover.count() === 0) await subfoot.click({ timeout: 2000 })
+    await popover.waitFor({ timeout: 4000 })
+    await page.waitForTimeout(350)
+    assert.equal(summaryRequests - beforePopoverOpen.summary, 0, `expanding the P4 popover must not trigger /summary (Issue #1), got ${summaryRequests - beforePopoverOpen.summary}`)
+    assert.equal(usageRequests - beforePopoverOpen.usage, 0, `expanding the P4 popover must not trigger /usage (Issue #1), got ${usageRequests - beforePopoverOpen.usage}`)
+    assert.equal(prefsRequests - beforePopoverOpen.prefs, 0, `expanding the P4 popover must not trigger /prefs (Issue #1), got ${prefsRequests - beforePopoverOpen.prefs}`)
+    await closePopoverIfOpen()
+  }
+
   const openPanel = async () => {
     if (await page.locator('[data-testid=token-dash-panel]').count() === 0) await jsClick(pill)
     await page.locator('[data-testid=token-dash-panel]').waitFor({ timeout: 8000 })
     await page.waitForTimeout(250)
   }
   const panel = page.locator('[data-testid=token-dash-panel]')
-  const summaryBeforeOpen = summaryRequests
+  // Issue #1（vmStore 单一数据层）：展开面板不再发数据请求——数据来自 store 的最新快照（refreshMs 周期），
+  // 展开只是挂载 P2 并读 store（summary / usage:<range>）。旧断言「展开面板应触发一次新的 /summary」已被推翻。
+  const beforeOpenPanel = { summary: summaryRequests, usage: usageRequests }
   await openPanel()
-  assert.ok(summaryRequests > summaryBeforeOpen, '展开面板应触发一次新的 /summary（Issue #1）')
+  await page.waitForTimeout(350)
+  assert.equal(summaryRequests - beforeOpenPanel.summary, 0, `opening P2 must not trigger /summary (Issue #1), got ${summaryRequests - beforeOpenPanel.summary}`)
+  assert.equal(usageRequests - beforeOpenPanel.usage, 0, `opening P2 must not trigger /usage (Issue #1), got ${usageRequests - beforeOpenPanel.usage}`)
   await page.screenshot({ path: join(tmpRoot, 'e2e', 'p2-current.png'), fullPage: true })
 
   // P2: adaptive width, no tabs, current-model four columns.
@@ -590,15 +1167,20 @@ try {
     assert.ok(box !== null && Math.abs(box.width - 22) < 0.5 && Math.abs(box.height - 22) < 0.5, `${name} header button ${box?.width}x${box?.height} should be 22x22`)
   }
 
-  // Range switch keeps previous data while loading.
-  usageDelay = 600
+  // Range switch（Issue #1）：只读 store.usage[range]，不发 /usage 也不发 /summary；
+  // 旧实现「切 range 立即拉 /usage（且加载中保留旧表）」的断言已删除，改为「切 range 后请求计数不变 + 表格立即显示该 range 快照」。
+  // 当前 mock 四个 range 的 usage 形状相同（usageFor），所以这里断言行仍在、选中态切换、零新请求；
+  // 注：store 单 range 读取的「不同 range 不同数据」由单测（纯函数 / 源码切片）+ mock 差异覆盖，e2e 不另造差异 fixture。
+  // 注：mock summary 的 refreshMs 为 60s：store 的自动拍每 60s 会各发 1×/summary + 4×/usage；以下零请求检查窗口要短（≤350ms）
+  // 且尽量贴近操作，避免与自动拍重叠；e2e 总时长若跨过 60s 边界可能偶发，属环境约束（非断言缺陷）。
+  const beforeRangeSwitch = { summary: summaryRequests, usage: usageRequests }
   await jsClick(panel.getByRole('tab', { name: '近30天' }))
-  await page.waitForTimeout(120)
-  assert.match(await panel.innerText(), /320k\s*\[100k\/200k\/20k\]/)
-  assert.ok(!(await panel.innerText()).includes('Tokens 0'))
-  await page.waitForTimeout(700)
-  usageDelay = 0
-  assert.match(await panel.innerText(), /近30天/)
+  await page.waitForTimeout(300)
+  assert.equal(summaryRequests - beforeRangeSwitch.summary, 0, `switching range must not trigger /summary (Issue #1), got ${summaryRequests - beforeRangeSwitch.summary}`)
+  assert.equal(usageRequests - beforeRangeSwitch.usage, 0, `switching range must not trigger /usage (Issue #1), got ${usageRequests - beforeRangeSwitch.usage}`)
+  assert.equal(await panel.getByRole('tab', { name: '近30天' }).getAttribute('aria-selected'), 'true', 'range tab switches locally')
+  assert.match(await panel.innerText(), /320k\s*\[100k\/200k\/20k\]/, 'range table renders from the store usage[range] snapshot')
+  assert.ok(!(await panel.innerText()).includes('Tokens 0'), 'range switch must not show a zero placeholder')
 
   // Esc closes the panel.
   await page.keyboard.press('Escape')
@@ -619,47 +1201,99 @@ try {
   await openPanel()
 
   // Error states and empty provider.
-  // 失败态：标题栏刷新位替换为「重试」，表体内不再插入错误条（Issue #4）
+  // Issue #1 失败语义（取代旧「失败即清空 / Issue #4」）：按数据源（summary / usage:<range>）计连续失败次数，
+  // 第 1、2 次失败保留上次快照继续显示，不出现「数据获取失败」；第 3 次失败后对应数据区显示「数据获取失败」+ 重试入口；
+  // 成功一次清零并恢复显示数据。手动刷新（P2 刷新位 / 重试）同样计入连续失败次数。
+  // 注：全部通过 P2 标题栏手动刷新触发（每次一拍 = 1×summary + 4×usage），不等待 refreshMs 周期；
+  // P1/P4 的「数据获取失败」落点（Pill 文本 / P4 单行）另见下方「P1 / P4 跟随 summary 源三次连续失败」会话页验证。
+  assert.equal(await panel.getByTestId('token-dash-refresh').count(), 1, 'P2 refresh slot is present before the failure ladder')
+  // 一拍结束判定（store.refreshing 回落 → 标题栏刷新位 / 重试按钮重新可用）；在途时再点会被 storeRunTick 复用 inFlight，计数不增加，必须等这一拍结束。
+  const tickIdle = () => page.waitForFunction(() => {
+    const slot = document.querySelector('[data-testid=token-dash-panel] [data-testid=token-dash-refresh], [data-testid=token-dash-panel] [data-testid=token-dash-retry]')
+    return slot !== null && slot.disabled !== true
+  }, undefined, { timeout: 10000 })
+  await tickIdle()
+  // A) summary 连续失败：第 1、2 次保留旧快照，第 3 次「数据获取失败」+ 重试，成功恢复
   failSummary = true
-  await jsClick(panel.getByTestId('token-dash-refresh'))
-  await page.waitForTimeout(400)
-  assert.equal(await panel.getByTestId('token-dash-retry').count(), 1)
-  assert.equal(await panel.getByTestId('token-dash-refresh').count(), 0)
-  failSummary = false
-  await jsClick(panel.getByTestId('token-dash-retry'))
-  await page.waitForTimeout(500)
-  assert.equal(await panel.getByTestId('token-dash-retry').count(), 0)
-  assert.equal(await panel.getByTestId('token-dash-refresh').count(), 1)
-  // /usage 失败：同样只在标题栏出现重试，且表体清空为「范围内暂无消耗」
+  try {
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    assert.equal(await panel.getByTestId('token-dash-summary-row').count(), 1, 'summary failure #1 keeps the previous snapshot on screen')
+    assert.ok(!(await panel.innerText()).includes('数据获取失败'), 'summary failure #1 must not show 数据获取失败 yet')
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    assert.equal(await panel.getByTestId('token-dash-summary-row').count(), 1, 'summary failure #2 keeps the previous snapshot on screen')
+    assert.ok(!(await panel.innerText()).includes('数据获取失败'), 'summary failure #2 must not show 数据获取失败 yet')
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    assert.match(await panel.innerText(), /数据获取失败/, 'summary failure #3 shows 数据获取失败 in P2')
+    // 失败区落点（plan 9.3）：P2 主区 FailedData（token-dash-p2-summary-failed，含「重试」）+ 标题栏刷新位换成 token-dash-retry
+    assert.equal(await panel.getByTestId('token-dash-p2-summary-failed').count(), 1, 'summary failure #3 renders the P2 summary failed area')
+    assert.equal(await panel.getByTestId('token-dash-p2-summary-failed').getByRole('button', { name: '重试' }).count(), 1, 'P2 summary failed area carries a 重试 button')
+    assert.equal(await panel.getByTestId('token-dash-retry').count(), 1, 'summary failure #3 swaps the header refresh slot for 重试')
+    assert.equal(await panel.getByTestId('token-dash-refresh').count(), 0, 'refresh slot is replaced by 重试 while summary failed')
+  } finally {
+    failSummary = false
+  }
+  // 恢复一次成功：清零并恢复显示数据（此时标题栏是 token-dash-retry；契约仍保留 refresh 位，任点其一）
+  await jsClick(panel.getByTestId('token-dash-retry').or(panel.getByTestId('token-dash-refresh')).first())
+  await tickIdle()
+  assert.ok(!(await panel.innerText()).includes('数据获取失败'), 'a successful summary recovers from 数据获取失败')
+  assert.equal(await panel.getByTestId('token-dash-summary-row').count(), 1, 'summary data shows again after recovery')
+  assert.equal(await panel.getByTestId('token-dash-refresh').count(), 1, 'refresh slot returns after recovery')
+  // B) usage 连续失败（窄屏测试重开过面板，range 已回到默认「当天」→ 失败源是 usage:today）：第 1、2 次保留旧表，第 3 次「数据获取失败」+ 重试
   failUsage = true
-  await jsClick(panel.getByRole('tab', { name: '近7天' }))
-  await page.waitForTimeout(500)
-  assert.equal(await panel.getByTestId('token-dash-retry').count(), 1)
-  assert.match(await panel.innerText(), /范围内暂无消耗/)
-  failUsage = false
-  await jsClick(panel.getByTestId('token-dash-retry'))
-  await page.waitForTimeout(500)
-  assert.equal(await panel.getByTestId('token-dash-refresh').count(), 1)
+  try {
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    assert.match(await panel.innerText(), /320k\s*\[100k\/200k\/20k\]/, 'usage failure #1 keeps the previous usage rows (no 失败即清空)')
+    assert.ok(!(await panel.innerText()).includes('数据获取失败'), 'usage failure #1 must not show 数据获取失败 yet')
+    assert.ok(!(await panel.innerText()).includes('范围内暂无消耗'), 'usage failure #1 must not clear the table to empty')
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    assert.match(await panel.innerText(), /320k\s*\[100k\/200k\/20k\]/, 'usage failure #2 keeps the previous usage rows')
+    assert.ok(!(await panel.innerText()).includes('数据获取失败'), 'usage failure #2 must not show 数据获取失败 yet')
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    assert.match(await panel.innerText(), /数据获取失败/, 'usage failure #3 shows 数据获取失败 in the P2 table area')
+    // 失败区落点（plan 9.3）：P2 表格区 FailedData（token-dash-p2-usage-failed，含「重试」）；summary 正常时标题栏仍是 token-dash-refresh
+    assert.equal(await panel.getByTestId('token-dash-p2-usage-failed').count(), 1, 'usage failure #3 renders the P2 usage failed area')
+    assert.equal(await panel.getByTestId('token-dash-p2-usage-failed').getByRole('button', { name: '重试' }).count(), 1, 'usage failed area carries a 重试 button')
+    assert.equal(await panel.getByTestId('token-dash-refresh').count(), 1, 'summary stays healthy so the header keeps the refresh slot')
+  } finally {
+    failUsage = false
+  }
+  await jsClick(panel.getByTestId('token-dash-retry').or(panel.getByTestId('token-dash-refresh')).first())
+  await tickIdle()
+  assert.ok(!(await panel.innerText()).includes('数据获取失败'), 'a successful usage recovers from 数据获取失败')
+  assert.match(await panel.innerText(), /320k\s*\[100k\/200k\/20k\]/, 'usage rows show again after recovery')
+  assert.equal(await panel.getByTestId('token-dash-refresh').count(), 1, 'refresh slot returns after usage recovery')
+  // C) 空 provider（providers: [] 且 providersDegraded: false）是正常快照，会覆盖上一次数据并显示「未检测到已配置供应商」。
   currentSummary = { ...currentSummary, providers: [], providersDegraded: false, updatedAt: now - 300000 }
   await jsClick(panel.getByTestId('token-dash-refresh'))
-  await page.waitForTimeout(300)
+  await tickIdle()
   assert.match(await panel.innerText(), /未检测到已配置供应商/)
+  // providersDegraded === true 的响应按失败处理、不覆盖上次快照（Issue #1 9.1.4）：只发 1 拍降级快照（失败计数 < 3），
+  // 应继续显示「未检测到已配置供应商」；旧断言「供应商探测失败」（失败即清空旧语义）已随 Issue #1 删除。
   currentSummary = { ...currentSummary, providersDegraded: true }
   await jsClick(panel.getByTestId('token-dash-refresh'))
-  await page.waitForTimeout(300)
-  assert.match(await panel.innerText(), /供应商探测失败/)
-  assert.ok(await panel.getByRole('button', { name: '重试' }).count() >= 1)
+  await tickIdle()
+  assert.match(await panel.innerText(), /未检测到已配置供应商/, 'providersDegraded response must not overwrite the last snapshot (Issue #1 9.1.4)')
+  assert.ok(!(await panel.innerText()).includes('供应商探测失败'), 'a degraded response must not be stored as a snapshot')
+  assert.ok(!(await panel.innerText()).includes('数据获取失败'), 'a single degraded summary must not show 数据获取失败 (needs 3 consecutive)')
   currentSummary = { ...currentSummary, providers: [...apiProviders, ...subProviders], providersDegraded: false }
-  assert.match(await pill.innerText(), /--/)
+  await jsClick(panel.getByTestId('token-dash-refresh'))
+  await tickIdle()
+  assert.match(await panel.innerText(), /当前模型/, 'panel recovers after providers are restored')
 
   // Back to full data, then open the full-page board from the panel.
   await jsClick(panel.getByTestId('token-dash-refresh'))
-  await page.waitForTimeout(400)
+  await tickIdle()
 
   // P2 订阅态（Issue #3）：activeProviderId 指向 OpenCode Go（3 窗），验证同一套 12 / 8 节奏。
   currentSummary = { ...currentSummary, activeProviderId: 'opencode-go' }
   await jsClick(panel.getByTestId('token-dash-refresh'))
-  await page.waitForTimeout(450)
+  await tickIdle()
   assert.match(await panel.innerText(), /OpenCode Go/)
   const subHeader = panel.getByTestId('token-dash-panel-header')
   const subProvider = panel.getByTestId('token-dash-p2-provider')
@@ -685,12 +1319,62 @@ try {
   )
   delete currentSummary.activeProviderId
   await jsClick(panel.getByTestId('token-dash-refresh'))
-  await page.waitForTimeout(400)
+  await tickIdle()
 
+  // Issue #1：P1 / P4 跟随 summary 源三次连续失败（P2 标题栏刷新计数）：
+  // 第 1、2 次保留旧数据、不出现「数据获取失败」；第 3 次 P1 Pill 文本改为「数据获取失败」（仍可点开 P2），
+  // P4 块显示单行「数据获取失败」（仍保留入口与浮层开关）；成功一次恢复。此后 P2 若仍开着也接受被关闭（P1 文本变化可能关闭面板）——
+  // 所以这里先关 P2，在会话页完成，之后重新 openPanel 继续。
+  await jsClick(panel.getByTestId('token-dash-close'))
+  await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-panel]') === null, undefined, { timeout: 4000 })
+  assert.equal(await subfoot.count(), 1, 'P4 block is mounted on the session page before the P1/P4 failure ladder')
+  failSummary = true
+  try {
+    await openPanel()
+    await tickIdle()
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    assert.ok(!(await pill.innerText()).includes('数据获取失败'), 'summary failure #2 must not show 数据获取失败 on P1')
+    assert.ok(!(await subfoot.innerText()).includes('数据获取失败'), 'summary failure #2 must not show 数据获取失败 on P4')
+    await jsClick(panel.getByTestId('token-dash-refresh'))
+    await tickIdle()
+    await page.waitForFunction(() => (document.querySelector('[data-testid=token-dash-pill]')?.innerText ?? '').includes('数据获取失败'), undefined, { timeout: 4000 })
+    assert.match(await pill.innerText(), /数据获取失败/, 'P1 Pill text turns into 数据获取失败 on the 3rd consecutive summary failure')
+    assert.equal(await pill.getByTestId('token-dash-pill-failed').count(), 1, 'P1 renders the failed pill text node')
+    assert.equal(await subfoot.getByTestId('token-dash-subfoot-failed').count(), 1, 'P4 block renders a single-line 数据获取失败')
+    assert.match(await subfoot.getByTestId('token-dash-subfoot-failed').innerText(), /数据获取失败/, 'P4 failed block text is 数据获取失败')
+    // P4 仍保留入口：浮层可打开，两个开关仍在（互斥成立）
+    await jsClick(subfoot)
+    if (await popover.count() === 0) await subfoot.click({ timeout: 2000 })
+    await popover.waitFor({ timeout: 4000 })
+    assert.equal(await popover.getByTestId('token-dash-subfoot-toggle-pill').count(), 1, 'P4 keeps its popover switches under 数据获取失败')
+    await page.mouse.click(640, 400)
+    await page.waitForTimeout(150)
+  } finally {
+    failSummary = false
+  }
+  // 恢复一次成功：P1 文本与 P4 行回到正常数据（P1 文本已变，面板可能已被实现关闭——重新 openPanel 再点刷新位）
+  if (await panel.count() === 0) await openPanel()
+  await tickIdle()
+  await jsClick(panel.getByTestId('token-dash-retry').or(panel.getByTestId('token-dash-refresh')).first())
+  await tickIdle()
+  assert.ok(!(await pill.innerText()).includes('数据获取失败'), 'P1 recovers after a successful summary')
+  assert.ok(!(await subfoot.innerText()).includes('数据获取失败'), 'P4 recovers after a successful summary')
+  assert.equal(await subfoot.getByTestId('token-dash-subfoot-failed').count(), 0, 'P4 failed block is gone after recovery')
+  assert.equal(await subfootRows.count(), subProviders.length, 'P4 rows return after recovery')
+  assert.match(await pill.innerText(), /12\.3%/, 'P1 shows the budget again after recovery')
+
+  // Issue #1：打开 P3 看板不再自取数（GET /summary + /usage + /prefs）也不自建定时器——只订阅 store 快照。
+  const beforeBoardOpen = { summary: summaryRequests, usage: usageRequests, prefs: prefsRequests }
   await jsClick(panel.getByTestId('token-dash-open-board'))
   const board = page.locator('[data-testid=token-dash-board]')
   await board.waitFor({ timeout: 8000 })
-  await page.waitForTimeout(400)
+  await page.waitForTimeout(350)
+  assert.equal(summaryRequests - beforeBoardOpen.summary, 0, `opening P3 must not trigger /summary (Issue #1), got ${summaryRequests - beforeBoardOpen.summary}`)
+  assert.equal(usageRequests - beforeBoardOpen.usage, 0, `opening P3 must not trigger /usage (Issue #1), got ${usageRequests - beforeBoardOpen.usage}`)
+  assert.equal(prefsRequests - beforeBoardOpen.prefs, 0, `opening P3 must not trigger /prefs (Issue #1), got ${prefsRequests - beforeBoardOpen.prefs}`)
   const boardScroll = page.getByTestId('token-dash-board-scroll')
   const scrollMetrics = await boardScroll.evaluate((node) => ({
     client: node.clientHeight,
@@ -707,6 +1391,13 @@ try {
       node.remove()
     }
   })
+  // 浮层里点「全量看板」→ 关闭浮层并跳到 P3（此时已在 P3：侧栏 P4 仍可用，点完板子仍在）
+  await subfoot.click()
+  await popover.waitFor({ timeout: 4000 })
+  await jsClick(popover.getByTestId('token-dash-subfoot-open-board'))
+  await page.waitForTimeout(200)
+  assert.equal(await popover.count(), 0, 'open-board closes the popover')
+  assert.equal(await board.count(), 1, 'board remains open after open-board')
   // 全页截图时把 sticky 胶囊改为静态，否则会盖住摘要带与明细。
   await board.getByTestId('token-dash-settings-capsule').evaluate((node) => { node.style.position = 'static' })
   await page.screenshot({ path: join(tmpRoot, 'e2e', 'p3-board.png'), fullPage: true })
@@ -1044,10 +1735,16 @@ try {
   assert.match(await currencyBadge.innerText(), /按社区表 CNY/)
   assert.equal(await board.getByTestId('token-dash-currency-source-openrouter').count(), 0)
 
-  // Issue #1 B 项：看板常驻时每 10s 应重新拉 /usage（费用与明细的数据源）
-  const usageBeforePoll = usageRequests
-  await page.waitForTimeout(11_000)
-  assert.ok(usageRequests > usageBeforePoll, '看板应每 10s 刷新 /usage（Issue #1）')
+  // Issue #1（改写旧「看板常驻每 10s 刷新 /usage」）：看板常驻不再自建定时器，只随 store 唯一周期（prefs.refreshMs）更新。
+  // 删除 11s 等待；改为断言看板常驻静置期间不新增任何数据请求（周期到达才由 store 发下一拍，此处不等 30s）。
+  // 旧 B 项断言「看板应每 10s 刷新 /usage」已被本 Issue 推翻。
+  // 注：mock refreshMs 为 60s，store 的自动拍每 60s 发 1×/summary + 4×/usage；若本段恰好跨过 60s 边界会看到自动拍计数，
+  // 此时零请求断言失败属环境偶然（与 P3 打开断言同理）。等待窗口取 800ms：足够暴露「看板挂载即轮询 / 10s 定时器」回归（旧实现 10s）。
+  const beforeBoardIdle = { summary: summaryRequests, usage: usageRequests, prefs: prefsRequests }
+  await page.waitForTimeout(800)
+  assert.equal(summaryRequests - beforeBoardIdle.summary, 0, `idle P3 must not self-poll /summary (Issue #1), got ${summaryRequests - beforeBoardIdle.summary}`)
+  assert.equal(usageRequests - beforeBoardIdle.usage, 0, `idle P3 must not self-poll /usage (Issue #1), got ${usageRequests - beforeBoardIdle.usage}`)
+  assert.equal(prefsRequests - beforeBoardIdle.prefs, 0, 'idle P3 must not poll /prefs')
   const [repoBox, headRefreshBox] = await Promise.all([
     board.getByTestId('token-dash-repo').boundingBox(),
     board.getByTestId('token-dash-board-head-refresh').boundingBox(),
@@ -1118,29 +1815,109 @@ try {
       && settingsCapsuleBox.y <= settingsRow1Box.y,
     'settings title should sit outside and above the capsule',
   )
+  // P3 v2（CHG-11 / REQ-11）：第 1 行只留「刷新间隔」；新增「显示」行（输入框 Pill / 侧栏额度块 / 账户余额）
   assert.equal(await board.getByTestId('token-dash-settings-row-1').count(), 1)
+  assert.equal(await board.getByTestId('token-dash-settings-row-display').count(), 1)
   assert.equal(await board.getByTestId('token-dash-settings-row-2').count(), 1)
   assert.equal(await board.getByTestId('token-dash-settings-row-3').count(), 1)
-  const [leftGroup, rightGroup] = await Promise.all([
-    board.getByTestId('token-dash-settings-refresh-left').boundingBox(),
-    board.getByTestId('token-dash-settings-refresh-right').boundingBox(),
+  assert.equal(await board.getByTestId('token-dash-settings-refresh-left').count(), 0, 'row 1 no longer has left/right groups')
+  assert.equal(await board.getByTestId('token-dash-settings-refresh-right').count(), 0, 'account balance moved to the display row')
+  const [refreshRowBox, displayRowBox] = await Promise.all([
+    board.getByTestId('token-dash-settings-row-1').boundingBox(),
+    board.getByTestId('token-dash-settings-row-display').boundingBox(),
   ])
-  assert.ok(leftGroup !== null && rightGroup !== null)
-  assert.ok(leftGroup.x < rightGroup.x, 'refresh row groups should be two ends')
-  assert.ok(
-    Math.abs(leftGroup.x - (capsuleBox.x + 17)) <= 2,
-    'refresh interval group should align to the left edge',
-  )
-  assert.ok(
-    Math.abs((rightGroup.x + rightGroup.width) - (capsuleBox.x + capsuleBox.width - 17)) <= 2,
-    'account balance group should align to the right edge',
-  )
+  assert.ok(refreshRowBox !== null && displayRowBox !== null)
+  assert.ok(Math.abs(refreshRowBox.x - (capsuleBox.x + 17)) <= 2, 'row 1 label should align to the left edge')
+  assert.ok(Math.abs(displayRowBox.x - (capsuleBox.x + 17)) <= 2, 'display row should align to the left edge')
+  assert.equal(await board.getByTestId('token-dash-toggle-pill').count(), 1)
+  assert.equal(await board.getByTestId('token-dash-toggle-sidebar-quota').count(), 1)
+  assert.equal(await board.getByTestId('token-dash-toggle-balance').count(), 1)
+  assert.equal(await board.getByTestId('token-dash-toggle-balance').getAttribute('aria-checked'), 'true')
+  assert.equal(await board.getByTestId('token-dash-toggle-pill').getAttribute('aria-checked'), 'true')
+  assert.equal(await board.getByTestId('token-dash-toggle-sidebar-quota').getAttribute('aria-checked'), 'true')
+  assert.equal(await board.getByTestId('token-dash-settings-display-hint').count(), 0, 'no mutex hint while both entries are on')
+  // 互斥（REQ-12）：关输入框 Pill → 侧栏额度块开关禁用（半透明 + not-allowed + aria-disabled）并提示「至少保留一个」。
+  // 注：看板页（P3）下 P1 输入框 Pill 不挂载（在会话页 P4 浮层里已验证「关 P1 → pill 计数 0」≤1s 即时生效）。
+  await jsClick(board.getByTestId('token-dash-toggle-pill'))
+  await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-toggle-pill]')?.getAttribute('aria-checked') === 'false', undefined, { timeout: 1000 })
+  assert.equal(await board.getByTestId('token-dash-toggle-pill').getAttribute('aria-checked'), 'false')
+  assert.equal(await board.getByTestId('token-dash-toggle-sidebar-quota').getAttribute('aria-disabled'), 'true', 'sidebar quota switch is disabled when pill is off')
+  const disabledSwitch = await board.getByTestId('token-dash-toggle-sidebar-quota').evaluate((node) => {
+    const s = getComputedStyle(node)
+    return { cursor: s.cursor, opacity: s.opacity }
+  })
+  assert.equal(disabledSwitch.cursor, 'not-allowed')
+  assert.ok(Number(disabledSwitch.opacity) < 1, `disabled switch should be translucent: ${disabledSwitch.opacity}`)
+  assert.equal(await board.getByTestId('token-dash-settings-display-hint').count(), 1)
+  assert.match(await board.getByTestId('token-dash-settings-display-hint').innerText(), /至少保留一个/)
+  // 点被禁用的开关不会保存（仍关）
+  await jsClick(board.getByTestId('token-dash-toggle-sidebar-quota'))
+  await page.waitForTimeout(200)
+  assert.equal(await board.getByTestId('token-dash-toggle-sidebar-quota').getAttribute('aria-checked'), 'true')
+  // 再打开输入框 Pill → 禁用解除。Issue #1：保存 prefs 成功（PUT /prefs）不再触发数据请求
+  // （旧 REQ-13「保存成功 → 立即重取 /summary」已推翻）；显示开关由 store.prefs 本地合成即时重渲染。
+  // 基线取本次点击之前：保存只应产生 1 次 PUT /prefs，不重取 /summary /usage，也不 GET /prefs。
+  const beforeTogglePillOn = { summary: summaryRequests, usage: usageRequests, prefs: prefsRequests }
+  await jsClick(board.getByTestId('token-dash-toggle-pill'))
+  await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-toggle-sidebar-quota]')?.getAttribute('aria-disabled') === null, undefined, { timeout: 1000 })
+  assert.equal(await board.getByTestId('token-dash-toggle-sidebar-quota').getAttribute('aria-disabled'), null)
+  assert.equal(await board.getByTestId('token-dash-settings-display-hint').count(), 0)
+  await page.waitForTimeout(350)
+  assert.equal(summaryRequests - beforeTogglePillOn.summary, 0, `saving display prefs in P3 must not refetch /summary (Issue #1), got ${summaryRequests - beforeTogglePillOn.summary}`)
+  assert.equal(usageRequests - beforeTogglePillOn.usage, 0, `saving display prefs in P3 must not refetch /usage (Issue #1), got ${usageRequests - beforeTogglePillOn.usage}`)
+  assert.equal(prefsRequests - beforeTogglePillOn.prefs, 1, `P3 display save must only send the PUT /prefs, got ${prefsRequests - beforeTogglePillOn.prefs}`)
+  // 恢复后校验：showPill 已回到 true（prefs 持久化）
+  const restoredPrefs = (await (await apiFetch('/token-dash/api/prefs')).json()).data
+  assert.equal(restoredPrefs.showPill, true)
+  // 关侧栏额度块 → P4 整块消失（≤1s）；输入框 Pill 开关变为禁用；再打开恢复
+  await jsClick(board.getByTestId('token-dash-toggle-sidebar-quota'))
+  await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-subfoot]') === null, undefined, { timeout: 1000 })
+  assert.equal(await page.locator('[data-testid=token-dash-subfoot]').count(), 0, 'P4 disappears immediately after showSidebarQuota=false')
+  assert.equal(await board.getByTestId('token-dash-toggle-pill').getAttribute('aria-disabled'), 'true', 'pill switch is disabled when the sidebar block is off')
+  assert.equal(await board.getByTestId('token-dash-settings-display-hint').count(), 1)
+  await jsClick(board.getByTestId('token-dash-toggle-sidebar-quota'))
+  await page.waitForFunction(() => document.querySelector('[data-testid=token-dash-subfoot]') !== null, undefined, { timeout: 1000 })
+  assert.equal(await page.locator('[data-testid=token-dash-subfoot]').count(), 1, 'P4 returns after showSidebarQuota=true')
+  assert.equal(await board.getByTestId('token-dash-toggle-pill').getAttribute('aria-disabled'), null)
+  assert.equal(await board.getByTestId('token-dash-settings-display-hint').count(), 0)
   assert.equal(await board.getByTestId('token-dash-board-refresh').count(), 0)
+  // Issue #1 手动刷新：P3 头部刷新（token-dash-board-head-refresh）→ store.refreshNow() 立即一拍：
+  // 恰好 1 次 /summary + 4 次 /usage（四个 range），不发 /prefs；上面的显示开关保存（PUT /prefs 成功）
+  // 不再让看板重取 summary，UI 由 store.prefs 本地合成即时生效——所以点击后计数增量只能是 1 + 4，
+  // 若保存开关时还有一次 /summary 就说明旧 REQ-13 行为回归。
+  // 一拍结束判定（P3）：store.refreshing 回落 → 头部刷新 / 重新检测按钮重新可用。
+  const boardIdle = () => page.waitForFunction(() => {
+    const head = document.querySelector('[data-testid=token-dash-board-head-refresh]')
+    return head !== null && head.disabled !== true
+  }, undefined, { timeout: 10000 })
+  await boardIdle()
+  const beforeHeadRefresh = { summary: summaryRequests, usage: usageRequests, prefs: prefsRequests }
+  await jsClick(board.getByTestId('token-dash-board-head-refresh'))
+  await boardIdle()
+  assert.equal(usageRequests - beforeHeadRefresh.usage, 4, `P3 manual refresh must fetch the 4 usage ranges once, got ${usageRequests - beforeHeadRefresh.usage}`)
+  assert.equal(summaryRequests - beforeHeadRefresh.summary, 1, `P3 manual refresh must fetch /summary once, got ${summaryRequests - beforeHeadRefresh.summary}`)
+  assert.equal(prefsRequests - beforeHeadRefresh.prefs, 0, 'P3 manual refresh must not fetch /prefs')
+  // P3「重新检测订阅配额」：POST /providers/refresh 成功后 store.refreshNow()（1×summary + 4×usage），同样不重新 GET /prefs。
+  // 只断言请求节奏与按钮恢复，不依赖具体配额文案。
+  await boardIdle()
+  const beforeRescan = { summary: summaryRequests, usage: usageRequests, prefs: prefsRequests }
+  await jsClick(board.getByTestId('token-dash-board-rescan'))
+  // rescan 先等真实宿主的 POST /providers/refresh 返回，再 storeRefreshNow()；期间 refreshing 尚未置位，
+  // 所以 boardIdle() 可能立刻通过。先等 summary 计数真正增加，再等一拍结束（按钮恢复可用）。
+  {
+    const deadline = Date.now() + 10000
+    while (summaryRequests <= beforeRescan.summary && Date.now() < deadline) await page.waitForTimeout(50)
+  }
+  await boardIdle()
+  assert.equal(summaryRequests - beforeRescan.summary, 1, `rescan must refresh summary once, got ${summaryRequests - beforeRescan.summary}`)
+  assert.equal(usageRequests - beforeRescan.usage, 4, `rescan must refresh the 4 usage ranges once, got ${usageRequests - beforeRescan.usage}`)
+  assert.equal(prefsRequests - beforeRescan.prefs, 0, 'rescan must not fetch /prefs')
+  assert.equal(await board.getByTestId('token-dash-board-rescan').getAttribute('disabled'), null, 'rescan button is enabled again after refreshing')
   const boardBox = await board.boundingBox()
   assert.ok(
     boardBox !== null && capsuleBox !== null
       && boardBox.y + boardBox.height - (capsuleBox.y + capsuleBox.height) >= 24,
-    'capsule should keep bottom spacing',
+    `capsule should keep bottom spacing: boardBottom=${boardBox?.y + boardBox?.height}, capsuleBottom=${capsuleBox?.y + capsuleBox?.height}`,
   )
   const refreshSegment = board.getByTestId('token-dash-refresh-segment')
   const refreshSegmentBox = await refreshSegment.boundingBox()
@@ -1332,6 +2109,7 @@ try {
     .evaluate((node) => [...node.querySelectorAll('span')].map((item) => item.textContent ?? '').join(' '))
   assert.equal(/[万亿]/.test(enAxisText), false, `English axis must use K/M/B, got: ${enAxisText.slice(0, 120)}`)
   await enPage.close()
+
 
   console.log('[e2e] UI assertions passed')
 

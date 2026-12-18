@@ -27,11 +27,12 @@
   <a href="https://awesome-dsh-plugin.com/p/spartawhy117/dsh-token-dash"><img src="https://img.shields.io/badge/awesome--dsh--plugin-listed-6ea8ff" alt="awesome-dsh-plugin" /></a>
 </p>
 
-## Three entry points
+## Four entry points
 
 - **Pill**: sits at the right of the composer footer; one line shows the current model's budget ring, today's spend and real balance, or one ring per subscription window.
 - **Panel**: click the Pill for budget, balance and the usage table, or 2–3 subscription windows with remaining percentage and countdown; the footer opens the full dashboard.
 - **Full dashboard**: cards for configured providers, a four-cell summary (Tokens / cost / cache hit rate / requests), a metric-switchable trend chart (dual-currency, dual-axis for cost), the model breakdown and the settings capsule.
+- **Sidebar subscription block (P4)**: at the bottom of the left sidebar above the Remote row, one line per subscription provider shows its short name (e.g. GLM, Kimi; OpenCode Go / Command Code / OpenRouter are shortened to OC / CC / OR) and the rings with used % for its 1–3 subscription windows; each API provider line shows today's spend and balance (no ring; when unconfigured or unsupported it shows "Balance —", and a failed query shows "Balance Query failed"). Clicking the block opens a compact "Display controls" popover above it: switch the content (All / Subscriptions only / API only), toggle the composer Pill and the sidebar quota block, or open the full dashboard from "Full dashboard"; the block is hidden when the sidebar is collapsed or both entries are turned off. **When multiple agents run subagents on different models, the always-visible sidebar block lets you watch each provider's quota change at a glance**, without switching to the dashboard or opening the panel.
 
 Providers without a key get no card. A failed query keeps the last value and marks it "Data may be stale", or shows "Query failed" when there is none; rate-limited cards keep their last values with a "Rate limited" note.
 
@@ -50,6 +51,12 @@ Providers without a key get no card. A failed query keeps the last value and mar
 <p align="center">
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/settings.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/settings.png" alt="P3 full dashboard" width="60%" /></a>
 </p>
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/readme-p4.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/readme-p4.png" alt="P4 sidebar quota block and display controls" width="32%" /></a>
+</p>
+
+<p align="center"><sub><b>P4 sidebar quota block</b>: always at the bottom of the sidebar, so you can watch quota change while multiple agents run subagents on different models; click it for the display controls.</sub></p>
 
 ## Supported subscriptions & API keys
 
@@ -76,6 +83,7 @@ Five of the nine providers expose subscription windows (GLM / Kimi / OpenCode Go
 - **Not covered**: no cookies, console scraping or local login state; apart from the DSH custom-API route reading `baseURL` / `apiKeyEnv` above, no host config is read.
 - **OpenRouter key details**: `/api/v1/key` reports a key-level spend cap (not the account balance); `/api/v1/credits` needs a Management Key or an org-admin personal key, so a regular key's 403 hides only Credits while key details stay visible.
 - **Command Code credits**: the USD credits balance is parsed from the API (monthly / purchased / free pools) but is not shown on the subscription card yet; the card shows only the 5h / weekly windows.
+- **Display switches**: the "Display" row in the dashboard's settings capsule has three toggles — composer Pill, sidebar quota block and account balance. At least one of the Pill and the sidebar quota block must stay on: when the other is off, its toggle is disabled with a "keep at least one" hint, and a disabled sidebar quota block can only be turned back on from this row.
 
 ## Billing & data sources
 
@@ -112,7 +120,7 @@ Update: run `update` with the same name, or use the update button on the right o
 - The UI currently ships Chinese / English only. Other DSH languages (Japanese, German, Russian, etc.) fall back to English.
 - A USD-billed provider that only matches the CNY price table shows "Unpriced" with a reason instead of rendering CNY numbers as USD.
 - Ollama's balance and usage endpoints share a 10 requests/minute limit; when rate limited the card keeps the last values with a "Rate limited" note and recovers automatically.
-- Upstream APIs are rate-limited; balance and quota results are cached for about a minute, failures retry after about 10 seconds, and concurrent requests are coalesced.
+- Upstream APIs are rate-limited; balance and quota refresh on the "refresh interval" setting (30 seconds / 1 minute / 5 minutes), concurrent requests are coalesced, a single failure keeps the last data, and only three consecutive failures show "Failed to fetch data"; the first launch after install and every DSH start trigger one full refresh.
 
 ## Data & privacy
 

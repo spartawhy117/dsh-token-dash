@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>P3 设置胶囊 · 显示开关（v2 探索稿）</title>
+<style>
+  :root { /*__SPEC_CSS__*/ }
+  /*__BASE_CSS__*/
+  body { padding: 32px; }
+  .page { width: 100%; max-width: var(--content-width); margin: 0 auto; }
+
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+  .lede { font-size: 12px; color: var(--muted); margin: 0 0 28px; max-width: 720px; line-height: 1.6; }
+  .frame { margin: 0 0 36px; }
+  .frame-label { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; }
+  .frame-label .tag {
+    font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border-radius: 5px; padding: 1px 7px;
+  }
+  .frame-label .t { font-size: 13px; font-weight: 600; }
+  .frame-label .d { font-size: 11px; color: var(--weak); }
+  .stage { display: inline-block; vertical-align: top; max-width: 100%; }
+
+  /* ===== 设置胶囊：沿用 page-p3.html 现状 ===== */
+  .capsule {
+    border: 1px solid var(--border); border-radius: 10px; background: var(--card-bg);
+    padding: 4px 16px; display: flex; flex-direction: column;
+    font-size: 12px; color: var(--muted);
+  }
+  .capsule .row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+  .capsule .row + .row { border-top: 1px solid color-mix(in srgb, currentColor 6%, transparent); }
+  .capsule .row-k { width: 40px; flex: none; font-size: 11px; color: var(--weak); white-space: nowrap; }
+  .capsule .row-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .capsule .meta { font-size: 11px; color: var(--weak); }
+  .capsule .grow { flex: 1; }
+  .capsule .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .capsule .seg span { padding: 4px 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .capsule .seg .on { background: rgba(255, 255, 255, .10); color: var(--text); }
+  .capsule .btn {
+    height: 24px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border);
+    background: transparent; color: var(--muted); font-size: 12px;
+    display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-family: inherit;
+  }
+  .capsule .btn.ghost { border-color: transparent; background: transparent; color: var(--accent); }
+  .capsule .btn { flex: none; }
+  .capsule .btn.icon { width: 22px; height: 22px; padding: 0; justify-content: center; }
+
+  /* ===== 行 v2：40px 标签列 + gap 12 + 内容列 ===== */
+  .capsule .row-v2 { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: center; flex-wrap: nowrap; }
+  .capsule .row.row-v2 { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: center; }
+  .capsule .row-v2 .row-k { width: auto; }
+  .capsule .row-cell {
+    min-width: 0;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+  }
+  .capsule .row-cell .seg { flex: none; }
+
+  /* ===== 显示开关：文字 11px 弱色 + 28×16 开关 ===== */
+  .capsule .disp-item {
+    display: inline-flex; align-items: center; gap: 8px; flex: none;
+    font-size: 11px; color: var(--muted); white-space: nowrap; line-height: 16px;
+  }
+  .capsule .switch {
+    position: relative; flex: none; display: inline-block; width: 28px; height: 16px; border-radius: 999px;
+    background: rgba(235, 235, 235, .24); vertical-align: middle;
+  }
+  .capsule .switch.on { background: var(--accent); }
+  .capsule .switch .knob {
+    position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%;
+    background: #fff;
+  }
+  .capsule .switch.on .knob { left: auto; right: 2px; }
+  .capsule .switch.disabled { opacity: .38; cursor: not-allowed; }
+  .capsule .disp-item.off .disp-text { color: var(--weak); }
+  .capsule .disp-item.off .switch { cursor: pointer; }
+  .capsule .disp-item.disabled .disp-text { color: var(--weak); }
+
+  /* 提示放「显示」行下方，与内容列左对齐（40px 标签列 + 12 gap） */
+  .capsule .disp-hint {
+    margin: -4px 0 0; padding: 0 0 8px 52px;
+    font-size: 11px; line-height: 16px; color: var(--weak);
+  }
+  .capsule .disp-hint.strong { color: var(--warn); }
+
+  /* ===== 窄宽 frame（520px 视口，模拟页面 padding 24 → 内容宽 472） ===== */
+  .narrow-row { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .narrow-col { min-width: 0; }
+  .narrow-caption { font-size: 11px; color: var(--weak); margin: 0 0 6px; }
+  /* 520px 视口下页面内容宽 472（520 − 24×2）；「显示」行在窄宽下换行：每项最小占 120 才折，日志行仍单行 */
+  .narrow-frame { width: 472px; max-width: 100%; }
+  /* 520 视口下页面内容 472：内容列 386 时三个开关（约 315）仍放得下；
+     内容列压到 280 时每项 min-width 120 → 一行放 2 个、第 3 个换行，演示不挤压不截断的兜底形态 */
+  .narrow-frame .disp-row { grid-template-columns: 40px minmax(0, 280px); }
+  .narrow-frame .disp-item { min-width: 120px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>P3 设置胶囊 · 显示开关（v2 探索稿）</h1>
+  <p class="lede">v2 = 第 1 行只留「刷新间隔」；新增「显示」行（输入框 Pill / 侧栏额度块 / 账户余额 三个文字 + 开关并排）。互斥规则：输入框 Pill 与侧栏额度块至少开一个——输入框 Pill 关闭时，侧栏额度块的开关禁用并提示「至少保留一个」。第 2、3 行不变。开关 28×16，文字 11px 弱色。互斥是双向的——任一入口关闭时，另一个入口的开关禁用；两者至少保留一个。</p>
+
+  <!-- ============ A：默认态（三个开关都开） ============ -->
+  <div class="frame">
+    <div class="frame-label"><span class="tag">A</span><span class="t">默认态</span><span class="d">三个显示开关全部开启 · 内容宽 952</span></div>
+    <div class="stage" style="width: 952px;">
+      <div class="capsule">
+        <div class="row row-v2 row-refresh-v2">
+          <span class="row-k">刷新间隔</span>
+          <div class="row-cell">
+            <span class="seg"><span class="on">30 秒</span><span>1 分钟</span><span>5 分钟</span></span>
+          </div>
+        </div>
+        <div class="row row-v2 disp-row">
+          <span class="row-k">显示</span>
+          <div class="row-cell">
+            <span class="disp-item"><span class="disp-text">输入框 Pill</span><span class="switch on" role="switch" aria-checked="true" aria-label="输入框 Pill"><span class="knob"></span></span></span>
+            <span class="disp-item"><span class="disp-text">侧栏额度块</span><span class="switch on" role="switch" aria-checked="true" aria-label="侧栏额度块"><span class="knob"></span></span></span>
+            <span class="disp-item"><span class="disp-text">账户余额</span><span class="switch on" role="switch" aria-checked="true" aria-label="账户余额"><span class="knob"></span></span></span>
+          </div>
+        </div>
+        <div class="row">
+          <span class="row-k">日志</span>
+          <button class="btn ghost" type="button">打开日志文件夹</button>
+          <button class="btn ghost" type="button">导出日志</button>
+          <button class="btn ghost" type="button">导出数据</button>
+          <button class="btn ghost" type="button">导入数据</button>
+        </div>
+        <div class="row">
+          <span class="row-k">版本</span>
+          <span class="meta">v2.0.2 · 价格表 2026-11-05 05:29 社区</span>
+          <span class="grow"></span>
+          <button class="btn ghost icon" type="button" title="检查更新">⤓</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ B：输入框 Pill 关 + 侧栏额度块禁用 + 提示 ============ -->
+  <div class="frame">
+    <div class="frame-label"><span class="tag">B</span><span class="t">输入框 Pill 关闭</span><span class="d">侧栏额度块开关禁用（半透明 + not-allowed）+ 提示「至少保留一个」</span></div>
+    <div class="stage" style="width: 952px;">
+      <div class="capsule">
+        <div class="row row-v2 row-refresh-v2">
+          <span class="row-k">刷新间隔</span>
+          <div class="row-cell">
+            <span class="seg"><span class="on">30 秒</span><span>1 分钟</span><span>5 分钟</span></span>
+          </div>
+        </div>
+        <div class="row row-v2 disp-row">
+          <span class="row-k">显示</span>
+          <div class="row-cell">
+            <span class="disp-item off"><span class="disp-text">输入框 Pill</span><span class="switch" role="switch" aria-checked="false" aria-label="输入框 Pill"><span class="knob"></span></span></span>
+            <span class="disp-item disabled"><span class="disp-text">侧栏额度块</span><span class="switch on disabled" role="switch" aria-checked="true" aria-disabled="true" aria-label="侧栏额度块"><span class="knob"></span></span></span>
+            <span class="disp-item"><span class="disp-text">账户余额</span><span class="switch on" role="switch" aria-checked="true" aria-label="账户余额"><span class="knob"></span></span></span>
+          </div>
+        </div>
+        <p class="disp-hint">至少保留一个（输入框 Pill / 侧栏额度块）</p>
+        <div class="row">
+          <span class="row-k">日志</span>
+          <button class="btn ghost" type="button">打开日志文件夹</button>
+          <button class="btn ghost" type="button">导出日志</button>
+          <button class="btn ghost" type="button">导出数据</button>
+          <button class="btn ghost" type="button">导入数据</button>
+        </div>
+        <div class="row">
+          <span class="row-k">版本</span>
+          <span class="meta">v2.0.2 · 价格表 2026-11-05 05:29 社区</span>
+          <span class="grow"></span>
+          <button class="btn ghost icon" type="button" title="检查更新">⤓</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ B2：侧栏额度块关 + 输入框 Pill 禁用 + 提示 ============ -->
+  <div class="frame">
+    <div class="frame-label"><span class="tag">B2</span><span class="t">侧栏额度块关闭</span><span class="d">输入框 Pill 开关禁用（半透明 + not-allowed）+ 提示「至少保留一个」</span></div>
+    <div class="stage" style="width: 952px;">
+      <div class="capsule">
+        <div class="row row-v2 row-refresh-v2">
+          <span class="row-k">刷新间隔</span>
+          <div class="row-cell">
+            <span class="seg"><span class="on">30 秒</span><span>1 分钟</span><span>5 分钟</span></span>
+          </div>
+        </div>
+        <div class="row row-v2 disp-row">
+          <span class="row-k">显示</span>
+          <div class="row-cell">
+            <span class="disp-item disabled"><span class="disp-text">输入框 Pill</span><span class="switch on disabled" role="switch" aria-checked="true" aria-disabled="true" aria-label="输入框 Pill"><span class="knob"></span></span></span>
+            <span class="disp-item off"><span class="disp-text">侧栏额度块</span><span class="switch" role="switch" aria-checked="false" aria-label="侧栏额度块"><span class="knob"></span></span></span>
+            <span class="disp-item"><span class="disp-text">账户余额</span><span class="switch on" role="switch" aria-checked="true" aria-label="账户余额"><span class="knob"></span></span></span>
+          </div>
+        </div>
+        <p class="disp-hint">至少保留一个（输入框 Pill / 侧栏额度块）</p>
+        <div class="row">
+          <span class="row-k">日志</span>
+          <button class="btn ghost" type="button">打开日志文件夹</button>
+          <button class="btn ghost" type="button">导出日志</button>
+          <button class="btn ghost" type="button">导出数据</button>
+          <button class="btn ghost" type="button">导入数据</button>
+        </div>
+        <div class="row">
+          <span class="row-k">版本</span>
+          <span class="meta">v2.0.2 · 价格表 2026-11-05 05:29 社区</span>
+          <span class="grow"></span>
+          <button class="btn ghost icon" type="button" title="检查更新">⤓</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ C：账户余额关 ============ -->
+  <div class="frame">
+    <div class="frame-label"><span class="tag">C</span><span class="t">账户余额关闭</span><span class="d">另外两个保持开启 · 不受互斥规则影响</span></div>
+    <div class="stage" style="width: 952px;">
+      <div class="capsule">
+        <div class="row row-v2 row-refresh-v2">
+          <span class="row-k">刷新间隔</span>
+          <div class="row-cell">
+            <span class="seg"><span class="on">30 秒</span><span>1 分钟</span><span>5 分钟</span></span>
+          </div>
+        </div>
+        <div class="row row-v2 disp-row">
+          <span class="row-k">显示</span>
+          <div class="row-cell">
+            <span class="disp-item"><span class="disp-text">输入框 Pill</span><span class="switch on" role="switch" aria-checked="true" aria-label="输入框 Pill"><span class="knob"></span></span></span>
+            <span class="disp-item"><span class="disp-text">侧栏额度块</span><span class="switch on" role="switch" aria-checked="true" aria-label="侧栏额度块"><span class="knob"></span></span></span>
+            <span class="disp-item off"><span class="disp-text">账户余额</span><span class="switch" role="switch" aria-checked="false" aria-label="账户余额"><span class="knob"></span></span></span>
+          </div>
+        </div>
+        <div class="row">
+          <span class="row-k">日志</span>
+          <button class="btn ghost" type="button">打开日志文件夹</button>
+          <button class="btn ghost" type="button">导出日志</button>
+          <button class="btn ghost" type="button">导出数据</button>
+          <button class="btn ghost" type="button">导入数据</button>
+        </div>
+        <div class="row">
+          <span class="row-k">版本</span>
+          <span class="meta">v2.0.2 · 价格表 2026-11-05 05:29 社区</span>
+          <span class="grow"></span>
+          <button class="btn ghost icon" type="button" title="检查更新">⤓</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ D：窄宽 520 下的换行 ============ -->
+  <div class="frame">
+    <div class="frame-label"><span class="tag">D</span><span class="t">窄宽换行</span><span class="d">520px 视口下页面内容宽 472（视口 520 − 24×2），「显示」行内容列压到 280 演示放不下时的换行（不挤压不截断）：上方全开态，下方输入框 Pill 关（禁用 + 提示）态</span></div>
+    <div class="narrow-row">
+      <div class="narrow-col">
+        <div class="narrow-caption">全开态</div>
+        <div class="narrow-frame">
+          <div class="capsule">
+            <div class="row row-v2 row-refresh-v2">
+              <span class="row-k">刷新间隔</span>
+              <div class="row-cell">
+                <span class="seg"><span class="on">30 秒</span><span>1 分钟</span><span>5 分钟</span></span>
+              </div>
+            </div>
+            <div class="row row-v2 disp-row">
+              <span class="row-k">显示</span>
+              <div class="row-cell">
+                <span class="disp-item"><span class="disp-text">输入框 Pill</span><span class="switch on" role="switch" aria-checked="true" aria-label="输入框 Pill"><span class="knob"></span></span></span>
+                <span class="disp-item"><span class="disp-text">侧栏额度块</span><span class="switch on" role="switch" aria-checked="true" aria-label="侧栏额度块"><span class="knob"></span></span></span>
+                <span class="disp-item"><span class="disp-text">账户余额</span><span class="switch on" role="switch" aria-checked="true" aria-label="账户余额"><span class="knob"></span></span></span>
+              </div>
+            </div>
+            <div class="row row-v2">
+              <span class="row-k">日志</span>
+              <div class="row-cell">
+                <button class="btn ghost" type="button">打开日志文件夹</button>
+                <button class="btn ghost" type="button">导出日志</button>
+                <button class="btn ghost" type="button">导出数据</button>
+                <button class="btn ghost" type="button">导入数据</button>
+              </div>
+            </div>
+            <div class="row row-v2">
+              <span class="row-k">版本</span>
+              <div class="row-cell">
+                <span class="meta">v2.0.2 · 价格表 2026-11-05 05:29 社区</span>
+                <button class="btn ghost icon" type="button" title="检查更新">⤓</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="narrow-col">
+        <div class="narrow-caption">输入框 Pill 关（侧栏额度块禁用 + 提示）</div>
+        <div class="narrow-frame">
+          <div class="capsule">
+            <div class="row row-v2 row-refresh-v2">
+              <span class="row-k">刷新间隔</span>
+              <div class="row-cell">
+                <span class="seg"><span class="on">30 秒</span><span>1 分钟</span><span>5 分钟</span></span>
+              </div>
+            </div>
+            <div class="row row-v2 disp-row">
+              <span class="row-k">显示</span>
+              <div class="row-cell">
+                <span class="disp-item off"><span class="disp-text">输入框 Pill</span><span class="switch" role="switch" aria-checked="false" aria-label="输入框 Pill"><span class="knob"></span></span></span>
+                <span class="disp-item disabled"><span class="disp-text">侧栏额度块</span><span class="switch on disabled" role="switch" aria-checked="true" aria-disabled="true" aria-label="侧栏额度块"><span class="knob"></span></span></span>
+                <span class="disp-item"><span class="disp-text">账户余额</span><span class="switch on" role="switch" aria-checked="true" aria-label="账户余额"><span class="knob"></span></span></span>
+              </div>
+            </div>
+            <p class="disp-hint">至少保留一个（输入框 Pill / 侧栏额度块）</p>
+            <div class="row row-v2">
+              <span class="row-k">日志</span>
+              <div class="row-cell">
+                <button class="btn ghost" type="button">打开日志文件夹</button>
+                <button class="btn ghost" type="button">导出日志</button>
+                <button class="btn ghost" type="button">导出数据</button>
+                <button class="btn ghost" type="button">导入数据</button>
+              </div>
+            </div>
+            <div class="row row-v2">
+              <span class="row-k">版本</span>
+              <div class="row-cell">
+                <span class="meta">v2.0.2 · 价格表 2026-11-05 05:29 社区</span>
+                <button class="btn ghost icon" type="button" title="检查更新">⤓</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ E：现状对照（v1） ============ -->
+  <div class="frame">
+    <div class="frame-label"><span class="tag">E</span><span class="t">现状对照（v1）</span><span class="d">三行：账户余额开关在第 1 行右侧，无独立「显示」行</span></div>
+    <div class="stage" style="width: 952px;">
+      <div class="capsule">
+        <div class="row" style="justify-content: space-between;">
+          <div class="group" style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+            <span class="row-label">刷新间隔</span>
+            <span class="seg"><span class="on">30 秒</span><span>1 分钟</span><span>5 分钟</span></span>
+          </div>
+          <div class="group" style="display: flex; align-items: center; gap: 12px; min-width: 0;">
+            <span class="row-label">账户余额</span>
+            <span class="switch on" style="width: 32px; height: 18px; background: var(--accent); border-radius: 999px; display: inline-flex; align-items: center; justify-content: flex-end; padding: 2px;"><span style="width: 14px; height: 14px; border-radius: 50%; background: #fff;"></span></span>
+          </div>
+        </div>
+        <div class="row">
+          <span class="row-k">日志</span>
+          <button class="btn ghost" type="button">打开日志文件夹</button>
+          <button class="btn ghost" type="button">导出日志</button>
+          <button class="btn ghost" type="button">导出数据</button>
+          <button class="btn ghost" type="button">导入数据</button>
+        </div>
+        <div class="row">
+          <span class="row-k">版本</span>
+          <span class="meta">v2.0.2 · 价格表 2026-11-05 05:29 社区</span>
+          <span class="grow"></span>
+          <button class="btn ghost icon" type="button" title="检查更新">⤓</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  window.__SPEC__ = /*__SPEC_JSON__*/
+</script>
+<script>
+/*__RING_JS__*/
+</script>
+</body>
+</html>

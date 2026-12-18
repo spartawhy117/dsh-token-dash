@@ -1103,3 +1103,143 @@ test('自定义 provider：429 保留旧值并标 stale / rateLimited', async ()
     restore()
   }
 })
+
+// —— Issue #1：force 绕过源 TTL / 自定义余额 TTL ——
+
+// 用 Kimi Coding 单请求声明式源计数：一次探测恰好一次 fetch，便于按轮断言。
+function kimiQuotaResponse(usedPercent) {
+  return { ok: true, status: 200, json: async () => ({ data: { usages: { limit_5h: { used_ratio: usedPercent, reset_time: 1 } } } }) }
+}
+const KIMI_PREFS = { billingModes: { moonshot: 'subscription' } }
+
+test('force：绕过成功源 60s TTL 重新请求，不带 force 仍命中缓存', async () => {
+  const seq = [10, 20, 30]
+  let calls = 0
+  const restore = mockFetch(async () => kimiQuotaResponse(seq[Math.min(calls++, seq.length - 1)]))
+  try {
+    const ctx = ctxWith({ KIMI_API_KEY: 'sk-test' })
+    const cache = new Map()
+    const first = await readProviders(ctx, KIMI_PREFS, cache)
+    assert.equal(calls, 1)
+    assert.equal(first.find((item) => item.id === 'moonshot').windows[0].usedPercent, 10)
+    assert.equal(cache.get('moonshot').until - Date.now() > 50000, true, '成功档 TTL 仍为 60s')
+    const second = await readProviders(ctx, KIMI_PREFS, cache)
+    assert.equal(calls, 1, '不带 force 仍命中成功缓存')
+    assert.equal(second.find((item) => item.id === 'moonshot').windows[0].usedPercent, 10)
+    const forced = await readProviders(ctx, KIMI_PREFS, cache, { force: true })
+    assert.equal(calls, 2, 'force 忽略 until 重新请求')
+    assert.equal(forced.find((item) => item.id === 'moonshot').windows[0].usedPercent, 20)
+    assert.equal(first.find((item) => item.id === 'moonshot').windows[0].usedPercent, 10, '旧结果对象不被覆盖')
+  } finally {
+    restore()
+  }
+})
+
+test('force：绕过失败源 10s TTL 重试，失败后仍沿用旧快照并标 stale', async () => {
+  // deepseek-official 走 legacy reader：宿主 deepseekAccount.getBalance 在失败时 reject，
+  // readCachedSource.catch 把旧快照标 _stale 写回缓存并按失败档 10s 重试，同时仍向调用方抛错；
+  // 因此本轮 readProviders 记为 :error（misses），旧快照经 cache 继续可读。
+  let calls = 0
+  const balance = (total) => ({ status: 'ready', value: [{ currency: 'CNY', balance: String(total) }] })
+  const makeCtx = () => ({
+    get(name) {
+      if (name === 'deepseekAccount') {
+        return {
+          getBalance: async () => {
+            calls += 1
+            if (calls === 1) return balance(40)
+            if (calls === 2) { const error = new Error('network down'); error.name = 'error'; throw error }
+            return balance(70)
+          },
+        }
+      }
+      return undefined
+    },
+  })
+  const ctx = makeCtx()
+  const cache = new Map()
+  const first = await readProviders(ctx, {}, cache)
+  assert.equal(first.find((item) => item.id === 'deepseek-official').balance.amount, 40)
+  assert.equal(calls, 1)
+  const failed = await readProviders(ctx, {}, cache, { force: true })
+  assert.ok(calls >= 2, 'force 绕过 60s until 重新读取')
+  assert.equal(failed.find((item) => item.id === 'deepseek-official'), undefined, '本轮失败不进结果')
+  assert.ok(failed.misses.includes('deepseek-official:none'), 'stale 结果无 status，归为 :none miss')
+  const entry = cache.get('deepseek-official')
+  assert.equal(entry.ok, false)
+  assert.equal(entry.data._stale, true, '失败保留旧快照并标 _stale')
+  assert.equal(entry.data.balance.amount, 40)
+  assert.equal(entry.until - Date.now() <= 10100, true, '失败档 TTL 仍为 10s')
+  const callsAfterFail = calls
+  // 失败档 10s 内普通读命中旧快照（不重打）；force 绕过失败 until 再试一次并恢复
+  const cached = await readProviders(ctx, {}, cache)
+  assert.equal(calls, callsAfterFail, '失败档内普通读不重打')
+  assert.equal(cached.find((item) => item.id === 'deepseek-official').stale, true)
+  assert.equal(cached.find((item) => item.id === 'deepseek-official').balance.amount, 40)
+  const recovered = await readProviders(ctx, {}, cache, { force: true })
+  assert.ok(calls > callsAfterFail, 'force 绕过失败 until 重试')
+  const ok = recovered.find((item) => item.id === 'deepseek-official')
+  assert.equal(ok.balance.amount, 70)
+  assert.equal(ok.stale, false)
+  assert.equal(ok.status, 'ok')
+})
+
+test('force：仍合并 in-flight 请求（并发不重复探测）', async () => {
+  let calls = 0
+  let release = null
+  const gate = new Promise((resolve) => { release = resolve })
+  const restore = mockFetch(async () => {
+    calls += 1
+    await gate
+    return kimiQuotaResponse(55)
+  })
+  try {
+    const ctx = ctxWith({ KIMI_API_KEY: 'sk-test' })
+    const cache = new Map()
+    const a = readProviders(ctx, KIMI_PREFS, cache, { force: true })
+    const b = readProviders(ctx, KIMI_PREFS, cache, { force: true })
+    const c = readProviders(ctx, KIMI_PREFS, cache)
+    release()
+    const [ra, rb, rc] = await Promise.all([a, b, c])
+    assert.equal(calls, 1, 'in-flight 期间三次调用只发起一次请求')
+    for (const list of [ra, rb, rc]) {
+      assert.equal(list.find((entry) => entry.id === 'moonshot').windows[0].usedPercent, 55)
+    }
+  } finally {
+    restore()
+  }
+})
+
+test('force：自定义 provider 余额绕过 60s TTL，仍保留旧快照与 signature 逻辑', async () => {
+  let fail = false
+  let calls = 0
+  const ctx = customCtx()
+  const cache = new Map()
+  const restore = mockFetch(async () => {
+    calls += 1
+    if (fail) return customResponse({ error: 'boom' }, 500)
+    return customResponse({ mode: 'unrestricted', unit: 'USD', balance: 6.57, remaining: 6.57 })
+  })
+  try {
+    await readProviders(ctx, {}, cache)
+    assert.equal(calls, 1)
+    await readProviders(ctx, {}, cache)
+    assert.equal(calls, 1, '不带 force 命中自定义余额缓存')
+    assert.equal(cache.get('custom:acme-gateway').until - Date.now() > 50000, true)
+    await readProviders(ctx, {}, cache, { force: true })
+    assert.equal(calls, 2, 'force 使 readCustomBalances 绕过 until')
+    // 失败（500）沿用旧快照并标 stale：自定义余额 500 仍走 error 档（旧快照 + _stale）
+    fail = true
+    const stale = await readProviders(ctx, {}, cache, { force: true })
+    assert.equal(calls, 3)
+    const acme = stale.find((item) => item.id === 'acme-gateway')
+    assert.equal(acme.balance.amount, 6.57)
+    assert.equal(acme.stale, true)
+    // 同签名且未过失败挡，普通读返回旧快照；force 再打一次
+    const again = await readProviders(ctx, {}, cache)
+    assert.equal(calls, 3)
+    assert.equal(again.find((item) => item.id === 'acme-gateway').stale, true)
+  } finally {
+    restore()
+  }
+})

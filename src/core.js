@@ -651,6 +651,18 @@ export function buildUsage(state, prefs, range, now, providerInfoInput) {
   }
 }
 
+/** 内容模式白名单（REQ-20）：与 store.js 的 SIDEBAR_QUOTA_MODES 同口径，core 不依赖 store 避免反向引用。 */
+const SIDEBAR_QUOTA_MODES = ['all', 'subscription', 'api']
+
+/** 显示开关透传（REQ-11 / REQ-12）：缺省为 true；两者皆 false 时归一为 showPill = true。 */
+function displayTogglesOf(prefs) {
+  const showPill = prefs?.showPill !== false
+  const showSidebarQuota = prefs?.showSidebarQuota !== false
+  let pill = showPill
+  if (!showPill && !showSidebarQuota) pill = true
+  return { showPill: pill, showSidebarQuota }
+}
+
 export function buildSummary(state, prefs, now, providerInfoInput, activeProvider = null, recentProvider = null) {
   const month = localMonthKey(now)
   const todayKey = localDayKey(now)
@@ -949,6 +961,9 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
     breakdown: { models },
     pricingLinks: pricingLinks(),
     showBalance: prefs?.showBalance !== false,
+    // P1 / P4 显示开关与内容模式（REQ-11 / REQ-20）：与 showBalance 同款透传；互斥兜底在数据层做，这里只保证 VM 永远给出可用值
+    ...displayTogglesOf(prefs),
+    sidebarQuotaMode: SIDEBAR_QUOTA_MODES.includes(prefs?.sidebarQuotaMode) ? prefs.sidebarQuotaMode : 'all', // 非法值回落 all（REQ-20）
     updatedAt: now,
     stale: false,
   }

@@ -768,11 +768,12 @@ function cacheExpiry(data, now) {
   return now + (data === null || data?._rateLimited === true ? TTL_FAIL : TTL_OK)
 }
 
-async function readCachedSource(ctx, prefs, source, cache) {
+/** force：忽略源 until（仍复用 in-flight promise；失败沿用旧快照 + _stale 的收尾逻辑不变）。 */
+async function readCachedSource(ctx, prefs, source, cache, force = false) {
   const now = Date.now()
   const cached = cache.get(source.id)
-  if (cached !== undefined && cached.promise === null && now < (cached.until ?? now)) return cached.data
   if (cached?.promise !== undefined && cached.promise !== null) return cached.promise
+  if (force !== true && cached !== undefined && cached.promise === null && now < (cached.until ?? now)) return cached.data
   const promise = readSource(ctx, prefs, source, cached?.data ?? null)
     .then((data) => {
       const at = Date.now()
@@ -1039,21 +1040,23 @@ function storeCustomResult(cache, key, route, result, previous, signature) {
 /**
  * 读取所有活跃自定义 provider 的 Sub2API 余额。
  * 成功 60s / 确定性失效 24h / 鉴权 1h / 瞬时错误 5min；自定义缓存键 custom:<id>。
+ * options.force：忽略 until（signature 变化逻辑与旧快照沿用口径不变）。
  * @returns {{ entries: object[], probes: object[], skip: string | null, total: number }}
  */
-export async function readCustomBalances(ctx, cache) {
+export async function readCustomBalances(ctx, cache, options = {}) {
   const discovered = discoverCustomRoutes(ctx)
   const activeIds = new Set(discovered.routes.map((route) => route.id))
   pruneCustomCache(cache, activeIds)
   if (discovered.skip !== null) return { entries: [], probes: [], skip: discovered.skip, total: 0 }
 
+  const force = options?.force === true
   const now = Date.now()
   const settled = await Promise.allSettled(discovered.routes.map(async (route) => {
     const key = customCacheKey(route.id)
     const signature = customSignature(route)
     const cached = cache.get(key)
     const usable = cached?.signature === signature ? cached : null
-    if (usable !== null && now < (usable.until ?? 0)) {
+    if (force !== true && usable !== null && now < (usable.until ?? 0)) {
       return { entry: usable.data ?? null, probe: { ...(usable.probe ?? probeOf({ kind: 'unsupported' })), provider: route.id, cached: true } }
     }
     const result = await fetchCustomBalance(ctx, route)
@@ -1079,13 +1082,15 @@ export async function readCustomBalances(ctx, cache) {
  * (P2 shows them regardless of the P1-only toggle, #31). 空档原因挂在返回数组的 `misses` 上：
  * `<id>:none` 未配置、`:error` 请求失败、`:hidden` 被计费模式隐藏。
  * 缓存按源保存在调用方传入的 Map 中：成功 60s、失败 10s，并发复用 promise。
+ * options.force：忽略源 until / 自定义余额 until（宿主按 refreshMs 拍点全量探测时用），并透传给 readCustomBalances。
  */
-export async function readProviders(ctx, prefs, cache = new Map()) {
+export async function readProviders(ctx, prefs, cache = new Map(), options = {}) {
+  const force = options?.force === true
   const timings = []
   const results = await Promise.allSettled(PROVIDER_SOURCES.map(async (source) => {
     const startedAt = Date.now()
     try {
-      return await readCachedSource(ctx, prefs, source, cache)
+      return await readCachedSource(ctx, prefs, source, cache, force)
     } finally {
       timings.push({ id: source.id, ms: Date.now() - startedAt })
     }
@@ -1113,7 +1118,7 @@ export async function readProviders(ctx, prefs, cache = new Map()) {
     out.push(toSnapshot(value))
   })
   const customStartedAt = Date.now()
-  const custom = await readCustomBalances(ctx, cache)
+  const custom = await readCustomBalances(ctx, cache, { force })
   timings.push({ id: 'custom-balances', ms: Date.now() - customStartedAt })
   for (const entry of custom.entries) {
     if (visibleEntry(entry, prefs) !== true) continue
