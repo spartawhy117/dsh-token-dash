@@ -698,6 +698,9 @@ window.__ModuleLoader__.load({
       subFootPopRow: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 34, padding: '0 8px', borderRadius: 8 },
       subFootPopRowOn: { background: 'color-mix(in srgb, currentColor 4.5%, transparent)' },
       subFootPopText: { minWidth: 0, whiteSpace: 'nowrap', color: T.text },
+      subFootPopContent: {
+        display: 'flex', alignItems: 'center', minHeight: 34, padding: 0, minWidth: 0,
+      },
       subFootPopSeg: {
         display: 'flex', flex: '1 1 auto', minWidth: 0, height: 24, boxSizing: 'border-box', gap: 2,
         borderRadius: 6, border: `1px solid ${T.border}`, overflow: 'hidden',
@@ -719,11 +722,7 @@ window.__ModuleLoader__.load({
       subFootPopHintLead: { color: T.warn, background: 'color-mix(in srgb, var(--dsw-alias-state-warn-primary, #f0a020) 12%, transparent)', boxShadow: 'inset 2px 0 0 var(--dsw-alias-state-warn-primary, #f0a020)', fontWeight: 600 },
       subFootPopHintWeak: { color: T.weak },
       subFootPopDiv: { height: 1, margin: '6px 8px', background: T.border, opacity: 0.5 },
-      subFootPopLink: {
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, height: 32, padding: '0 8px',
-        borderRadius: 8, border: 'none', background: 'transparent', color: T.text, font: 'inherit', fontSize: 12,
-        lineHeight: '16px', cursor: 'pointer', width: '100%', boxSizing: 'border-box',
-      },
+      subFootPopFooter: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', minHeight: 22 },
       gaugeMeta: { color: T.muted, fontSize: 11, lineHeight: '15px', whiteSpace: 'nowrap' },
       apiCards: { display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 12 },
       apiCard: {
@@ -2288,8 +2287,7 @@ window.__ModuleLoader__.load({
       },
         h('div', { 'data-testid': 'token-dash-subfoot-pop-title', style: styles.subFootPopTitle },
           h(Icon, { name: 'sliders', size: 12 }), h('span', null, tr('显示控制'))),
-        h('div', { 'data-testid': 'token-dash-subfoot-pop-content', style: { ...styles.subFootPopRow, flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '2px 8px 4px' } },
-          h('span', { style: { ...styles.muted, fontSize: 11 } }, tr('内容')),
+        h('div', { 'data-testid': 'token-dash-subfoot-pop-content', style: styles.subFootPopContent },
           h('div', { 'data-testid': 'token-dash-subfoot-pop-mode', role: 'radiogroup', 'aria-label': tr('内容'), style: styles.subFootPopSeg },
             ...QUOTA_MODE_OPTIONS.map((option) => {
               const selected = option.value === prefs.sidebarQuotaMode
@@ -2329,12 +2327,13 @@ window.__ModuleLoader__.load({
               : null)
           : null,
         h('div', { 'data-testid': 'token-dash-subfoot-pop-div', 'aria-hidden': true, style: styles.subFootPopDiv }),
-        h('button', {
-          type: 'button',
-          'data-testid': 'token-dash-subfoot-open-board',
-          onClick: () => onOpenBoard?.(),
-          style: styles.subFootPopLink,
-        }, h('span', null, tr('全量看板')), h(Icon, { name: 'arrow', size: 12 })))
+        h('div', { style: styles.subFootPopFooter },
+          h('button', {
+            type: 'button',
+            'data-testid': 'token-dash-subfoot-open-board',
+            onClick: () => onOpenBoard?.(),
+            style: styles.button,
+          }, tr('全量看板'))))
     }
 
     /**

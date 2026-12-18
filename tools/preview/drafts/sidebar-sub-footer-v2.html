@@ -125,9 +125,10 @@
   .pop-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 34px; padding: 0 8px; border-radius: 8px; font-size: 12px; line-height: 16px; color: var(--text); }
   .pop-row.checked { background: rgba(255, 255, 255, .045); }
   .pop-row .text { min-width: 0; white-space: nowrap; }
-  /* 内容分段控件（全部 / 仅订阅 / 仅 API）：三段胶囊样式参考 P3 稿 Segmented；行沿用 .pop-row 的 34px 高与 0 8px 内边距，与下方两个开关行左右对齐 */
-  .pop-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; flex: none; }
-  .pop-seg span { padding: 4px 8px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
+  /* 内容分段控件（全部 / 仅订阅 / 仅 API）：与下方开关行等宽；无「内容」标签，容器不带水平内缩 */
+  .pop-content { display: flex; align-items: center; min-height: 34px; padding: 0; min-width: 0; }
+  .pop-seg { display: flex; flex: 1 1 auto; min-width: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .pop-seg span { flex: 1; min-width: 0; text-align: center; padding: 4px 8px; font-size: 11px; line-height: 14px; color: var(--muted); white-space: nowrap; }
   /* 选中段：与 P2 按钮同款浅蓝（accent 16% 底 + accent 字 + 600）；未选段保持透明 + muted；容器 1px 边框与 6px 圆角不变 */
   .pop-seg .on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 600; }
   .pop-seg.disabled { opacity: .38; cursor: not-allowed; }
@@ -146,10 +147,9 @@
   .pop-hint.lead { font-weight: 600; color: var(--warn); background: rgba(216, 160, 58, .12); box-shadow: inset 2px 0 0 var(--warn); }
   .pop-hint.weak { color: var(--weak); background: none; padding-left: 8px; }
   .pop-div { height: 1px; margin: 6px 8px; background: var(--border); opacity: .5; }
-  .pop-link { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 32px; padding: 0 8px; border-radius: 8px; font-size: 12px; line-height: 16px; color: var(--text); }
-  .pop-link:hover { background: rgba(255, 255, 255, .05); }
-  .pop-link svg { flex: none; color: var(--muted); }
-  .pop-link .arr { color: var(--muted); font-size: 12px; }
+  /* 「全量看板」复用 P2 蓝色小按钮（高 22 / 圆角 6 / accent 16% 底 + 32% 描边 / 11px），右对齐 */
+  .pop-footer { display: flex; align-items: center; justify-content: flex-end; min-height: 22px; }
+  .pop-btn { display: inline-flex; align-items: center; justify-content: center; height: 22px; min-height: 22px; padding: 0 7px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-size: 11px; line-height: 20px; }
 
   /* ---- P1 小示意（C）：输入框底栏 Pill 的开/关 ---- */
   .p1demo { box-sizing: border-box; width: 280px; padding: 10px 10px 8px; border-radius: 12px; background: #1b1b1d; box-shadow: inset 0 0 0 1px var(--border); display: flex; flex-direction: column; gap: 8px; }
@@ -212,7 +212,7 @@
     <h1>订阅行 + API 行 / 整块可点击 → 显示控制浮层</h1>
     <p class="lead">块里两条线：订阅行沿用 v1（短名 + 1–3 窗口；<b>v4 紧凑化</b>后环 10px / stroke 1.5 + 已用 %，标签 12px muted / 16px 行盒，订阅行内标签↔环↔百分比 gap 2、窗口间 gap 2、分隔符「・」两侧 1、名称列 max-width 64px 过长省略并给 title 全名；<b>v5 只缩写三家</b>：OpenCode Go→<b>OC</b>、Command Code→<b>CC</b>、OpenRouter→<b>OR</b>，其余保留短名，缩写只影响视觉，<code>title</code> 与无障碍仍用全名）；API 行（按量 provider）= 短名 + 「今日」金额 + 「余额」金额（无余额段则只画今日）。金额 12px/600/tabular-nums、标签 12px muted，不画环。块整体是可点击触发器：点击后在上方弹出紧凑「显示控制」浮层（236 宽 ≥ 220、贴块上沿 8px）；<b>G2 已采用</b>为定稿——块右缘居中常驻 12px 弱色滑杆图标，hover 时图标加深、块底色 0.03（打开态 0.05），图标放在块自身的右内边距里（<code>padding: 6px 18px 4px 6px</code> + <code>right: 3px</code>），<b>行容器不再额外让位</b>——比「行内让位 16px」多出 6px 可用宽，是 264 侧栏下 Kimi / OC 能单行的关键。</p>
     <p class="lead"><b>浮层 v4：</b>「显示控制」标题下方新增<b>「内容」分段控件</b>（<b>全部 / 仅订阅 / 仅 API</b>，三选一互斥，样式参考 P3 刷新间隔胶囊；选中段改用与 P2 按钮同款浅蓝：accent 16% 底 + accent 字 + 600）；其下为两个开关（输入框 Pill / 侧栏额度块）、互斥提示与「全量看板」入口。<b>互斥规则不变：</b>输入框 Pill（P1）与侧栏额度块（P4）至少保留一个——P1 关 → P4 开关禁用（半透明 + not-allowed）并给 11px 提示「至少保留一个」；P4 关 → P1 同理（帧 J）。全量看板是浮层内的跳转入口，不受互斥约束，不作为开关参与。</p>
-    <p class="lead"><b>订阅行自适应换行：</b>名称 + 窗口组放得下就同一行；放不下时窗口组<b>整组</b>换到下一行（不拆窗口、不截断、不出现 +N）。既有帧：<b>H</b> 账户余额关闭（API 行只画今日）、<b>I</b> 侧栏额度块关闭（Remote 上方无块、不占位）、<b>J</b> 浮层对称互斥（P4 关 → P1 禁用；侧栏内不可达，留档）。<b>新增帧：</b><b>K</b> 280px · 内容=仅订阅（只有订阅行）、<b>L</b> 280px · 内容=仅 API（只有 API 行，带「内容」分段控件高亮「仅 API」）、<b>M</b> 264px · 紧凑后默认态（标题标注每家订阅行单行 / 窗口组换行）、<b>N</b> 420px · 紧凑后默认态（标注是否全部单行）。v5 起 M / N / 280 实测标题里的名称也用缩写（如 <code>OC:单行</code>）；<code>window.__P4MEASURE__</code> 里 <code>rows[].name</code> 是显示名、<code>rows[].fullName</code> 给全名，<code>old</code> 的键用全名（量的是老规格）。</p>
+    <p class="lead"><b>订阅行自适应换行：</b>名称 + 窗口组放得下就同一行；放不下时窗口组<b>整组</b>换到下一行（不拆窗口、不截断、不出现 +N）。既有帧：<b>H</b> 账户余额关闭（API 行只画今日）、<b>I</b> 侧栏额度块关闭（底部入口上方无块、不占位）、<b>J</b> 浮层对称互斥（P4 关 → P1 禁用；侧栏内不可达，留档）。<b>新增帧：</b><b>K</b> 280px · 内容=仅订阅（只有订阅行）、<b>L</b> 280px · 内容=仅 API（只有 API 行，带「内容」分段控件高亮「仅 API」）、<b>M</b> 264px · 紧凑后默认态（标题标注每家订阅行单行 / 窗口组换行）、<b>N</b> 420px · 紧凑后默认态（标注是否全部单行）。v5 起 M / N / 280 实测标题里的名称也用缩写（如 <code>OC:单行</code>）；<code>window.__P4MEASURE__</code> 里 <code>rows[].name</code> 是显示名、<code>rows[].fullName</code> 给全名，<code>old</code> 的键用全名（量的是老规格）。</p>
   </div>
 
   <div class="frames" id="frames"></div>
@@ -355,12 +355,12 @@
     else if (!p1Disabled && !p4Disabled) hintCls += " weak"
     return '<div class="pop" role="dialog" aria-label="显示控制">' +
       '<div class="pop-title">' + ICON.sliders + '<span>显示控制</span></div>' +
-      '<div class="pop-row content"><span class="text">内容</span>' + segNode(opts.content || "all", false) + '</div>' +
+      '<div class="pop-content">' + segNode(opts.content || "all", false) + '</div>' +
       '<div class="pop-row' + (p1On ? " checked" : "") + (p1Disabled ? " disabled" : "") + '"' + (p1Disabled ? ' aria-disabled="true"' : "") + '><span class="text">输入框 Pill</span>' + switchNode(p1On, p1Disabled) + '</div>' +
       '<div class="pop-row' + (p4On && !p4Disabled ? " checked" : "") + (p4Disabled ? " disabled" : "") + '"' + (p4Disabled ? ' aria-disabled="true"' : "") + '><span class="text">侧栏额度块</span>' + switchNode(p4On, p4Disabled) + '</div>' +
       '<div class="' + hintCls + '">' + hint + '</div>' +
       '<div class="pop-div"></div>' +
-      '<div class="pop-link" role="link"><span>全量看板</span>' + ICON.arrow + '</div>' +
+      '<div class="pop-footer"><span class="pop-btn" role="button">全量看板</span></div>' +
       '</div>'
   }
 
@@ -368,7 +368,7 @@
   function sidebarMock(opts) {
     opts = opts || {}
     var width = opts.width || 264
-    /* opts.block === false：侧栏额度块关闭（帧 I）→ Remote 上方整块不渲染，不占位、不留空白；.grow 直接贴住 Remote */
+    /* opts.block === false：侧栏额度块关闭（帧 I）→ 底部入口上方整块不渲染，不占位、不留空白；.grow 直接贴住底部入口 */
     var blockNode = opts.block === false ? "" : '<div class="p4-pop-wrap">' + (opts.open ? popNode(opts.pop) : "") + p4Node(opts) + '</div>'
     var body = '' +
       '<div class="brand">' + ICON.brand + '<span>DeepSeek Harness</span></div>' +
@@ -443,7 +443,7 @@
     caseBox("G1", "G1（已否决）", "方案 (1) 仅 hover 背景 0.06 · 无图标 · 留档", '<div class="frame-row">' + gMock({ variant: "rejected", cap: "默认态 · 无提示" }) + gMock({ variant: "rejected", hover: true, cap: "hover 态 · 仅背景 0.06" }) + '</div>') +
     caseBox("G2", "G2（已采用）", "方案 (2) · 右缘常驻 12px 弱色滑杆图标；hover 图标加深、底色 0.03", '<div class="frame-row">' + gMock({ variant: "hover-icon", cap: "默认态 · 图标常驻弱色" }) + gMock({ variant: "hover-icon", hover: true, cap: "hover 态 · 图标加深 + 底色 0.03" }) + '</div>') +
     caseBox("H", "280px · 账户余额关闭", "API 行只画今日，余额段整段不渲染 · 订阅行不变 · 底栏 Pill 同样无余额段", '<div class="frame-row narrow">' + sidebarMock({ width: 280, apis: APIS_H, variant: "hover-icon" }) + p1demo({ compact: true, balance: false, pillKey: '<div class="k">输入框底栏 Pill · 只画今日</div>', offKey: '<div class="k">对照 · 余额段整段没有</div>' }) + '</div>') +
-    caseBox("I", "280px · 侧栏额度块关闭", "Remote 上方没有 P4 块（不占位、不留空白）· 底栏仍有 Pill", '<div class="frame-row narrow">' + sidebarMock({ width: 280, block: false }) + p1demo({ compact: true, pillKey: '<div class="k">输入框底栏 Pill 照常</div>', offKey: '<div class="k">对照 · P1 关时无 Pill（帧 C′）</div>' }) + '</div>') +
+    caseBox("I", "280px · 侧栏额度块关闭", "底部入口上方没有 P4 块（不占位、不留空白）· 底栏仍有 Pill", '<div class="frame-row narrow">' + sidebarMock({ width: 280, block: false }) + p1demo({ compact: true, pillKey: '<div class="k">输入框底栏 Pill 照常</div>', offKey: '<div class="k">对照 · P1 关时无 Pill（帧 C′）</div>' }) + '</div>') +
     caseBox("J", "280px · 浮层对称互斥（侧栏内不可达 · 留档）", "侧栏额度块已关 → 输入框 Pill 开关禁用 + 11px 提示「至少保留一个」· 与帧 C 对称 · 实际侧栏里 P4 一关，块与浮层同时消失（帧 I），此态只在 P3「显示」行出现", sidebarMock({ width: 280, open: true, pop: { pill: true, p4: false, content: "all" }, variant: "hover-icon" })) +
     caseBox("K", "280px · 内容=仅订阅", "浮层「内容」选「仅订阅」：块里只有 5 条订阅行，没有 API 行（不占位、不留空白）· 浮层仍完整（分段高亮「仅订阅」）", sidebarMock({ width: 280, open: true, pop: { pill: true, p4: true, content: "subs" }, content: "subs", variant: "hover-icon" })) +
     caseBox("L", "280px · 内容=仅 API", "浮层「内容」选「仅 API」：块里只有 4 条 API 行（今日 + 余额右对齐、不画环），没有订阅行 · 浮层分段高亮「仅 API」", sidebarMock({ width: 280, open: true, pop: { pill: true, p4: true, content: "api" }, content: "api", variant: "hover-icon" })) +

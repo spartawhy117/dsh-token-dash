@@ -22,17 +22,24 @@
 <p align="center">
   <img src="https://img.shields.io/github/v/tag/spartawhy117/dsh-token-dash?label=version&sort=semver" alt="version" />
   <img src="https://img.shields.io/npm/dt/dsh-token-dash?logo=npm&label=npm%20downloads" alt="npm downloads" />
-  <img src="https://img.shields.io/badge/DSH-0.3.0--rc.1_tested-4c8bf5" alt="DSH tested" />
+  <img src="https://img.shields.io/npm/v/@deepseek-ai/dsh?label=DSH%20latest&color=4c8bf5" alt="DSH latest version" />
   <img src="https://img.shields.io/github/license/spartawhy117/dsh-token-dash?label=license" alt="license" />
   <a href="https://awesome-dsh-plugin.com/p/spartawhy117/dsh-token-dash"><img src="https://img.shields.io/badge/awesome--dsh--plugin-listed-6ea8ff" alt="awesome-dsh-plugin" /></a>
 </p>
 
-## Four entry points
+## Four entry points (P1–P4)
 
-- **Pill**: sits at the right of the composer footer; one line shows the current model's budget ring, today's spend and real balance, or one ring per subscription window.
-- **Panel**: click the Pill for budget, balance and the usage table, or 2–3 subscription windows with remaining percentage and countdown; the footer opens the full dashboard.
-- **Full dashboard**: cards for configured providers, a four-cell summary (Tokens / cost / cache hit rate / requests), a metric-switchable trend chart (dual-currency, dual-axis for cost), the model breakdown and the settings capsule.
-- **Sidebar subscription block (P4)**: at the bottom of the left sidebar above the Remote row, one line per subscription provider shows its short name (e.g. GLM, Kimi; OpenCode Go / Command Code / OpenRouter are shortened to OC / CC / OR) and the rings with used % for its 1–3 subscription windows; each API provider line shows today's spend and balance (no ring; when unconfigured or unsupported it shows "Balance —", and a failed query shows "Balance Query failed"). Clicking the block opens a compact "Display controls" popover above it: switch the content (All / Subscriptions only / API only), toggle the composer Pill and the sidebar quota block, or open the full dashboard from "Full dashboard"; the block is hidden when the sidebar is collapsed or both entries are turned off. **When multiple agents run subagents on different models, the always-visible sidebar block lets you watch each provider's quota change at a glance**, without switching to the dashboard or opening the panel.
+- **P1 · Pill (right of the composer footer)**
+  One line shows the current model's budget ring, today's spend and real balance, or one ring per subscription window.
+- **P2 · Panel (opens upward from the Pill)**
+  Budget, balance and the usage table, or 2–3 subscription windows with remaining percentage and countdown; the footer opens the full dashboard.
+- **P3 · Full dashboard ("Token dashboard" entry in the left sidebar)**
+  Cards for configured providers, a four-cell summary (Tokens / cost / cache hit rate / requests), a metric-switchable trend chart (dual-currency, dual-axis for cost), the model breakdown and the settings capsule.
+- **P4 · Sidebar subscription block (bottom of the left sidebar above the user avatar / settings entry)**
+  - **Subscription rows**: short name (OpenCode Go / Command Code / OpenRouter shortened to OC / CC / OR) + 1–3 window rings with used %.
+  - **API rows**: today's spend and balance; "Balance —" when there is none, "Balance Query failed" on a failed query.
+  - **Display controls**: click to open the popover — switch content (All / Subscriptions only / API only), toggle Pill and the sidebar block, or open the full dashboard; hidden when the sidebar is collapsed or both entries are off.
+  - **Multi-agent**: stays in the sidebar, so you can watch each provider's quota while subagents run without switching to the dashboard or opening the panel.
 
 Providers without a key get no card. A failed query keeps the last value and marks it "Data may be stale", or shows "Query failed" when there is none; rate-limited cards keep their last values with a "Rate limited" note.
 
@@ -43,20 +50,26 @@ Providers without a key get no card. A failed query keeps the last value and mar
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/pill-sub.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/pill-sub.png" alt="P1 Pill - subscription" width="49%" /></a>
 </p>
 
+<p align="center"><sub><b>P1 composer Pill</b>: always at the right of the composer footer; the API state shows the budget ring, today's spend and real balance, the subscription state shows up to three windows with rings and used %; click to open the panel.</sub></p>
+
 <p align="center">
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/panel-api.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/panel-api.png" alt="P2 panel - API usage" width="49%" /></a>
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/panel-sub-3.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/panel-sub-3.png" alt="P2 panel - subscription" width="49%" /></a>
 </p>
 
+<p align="center"><sub><b>P2 panel</b>: opens upward from the Pill; the API state shows budget, balance and the usage table, the subscription state shows 2–3 windows with remaining percentage and countdown; the footer opens the full dashboard.</sub></p>
+
 <p align="center">
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/settings.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/settings.png" alt="P3 full dashboard" width="60%" /></a>
 </p>
+
+<p align="center"><sub><b>P3 full dashboard</b>: opened from the "Token dashboard" entry in the left sidebar; provider cards, the four-cell summary, the metric-switchable trend chart (dual-currency, dual-axis cost), the model breakdown and the settings capsule.</sub></p>
 
 <p align="center">
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/readme-p4.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/en/readme-p4.png" alt="P4 sidebar quota block and display controls" width="32%" /></a>
 </p>
 
-<p align="center"><sub><b>P4 sidebar quota block</b>: always at the bottom of the sidebar, so you can watch quota change while multiple agents run subagents on different models; click it for the display controls.</sub></p>
+<p align="center"><sub><b>P4 sidebar subscription block</b>: always at the bottom of the left sidebar above the user avatar / settings entry, so you can watch quota change while multiple agents run subagents on different models; click it for the display controls.</sub></p>
 
 ## Supported subscriptions & API keys
 
@@ -98,7 +111,7 @@ Prices come from the community model-price-table ([Gitee mirror](https://gitee.c
 
 ## Install
 
-Requires DSH `0.2.1` or newer (the tested version is shown in the badge); the desktop app bundles its own runtime, so no separate Node install is needed.
+Requires DSH `0.2.1` or newer; the badge shows the latest DSH version on npm and needs no manual updates with this plugin. The desktop app bundles its own runtime, so no separate Node install is needed.
 
 ```bash
 # Option 1: install from npm (recommended)

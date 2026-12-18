@@ -266,7 +266,7 @@ SummaryVM（core → client 的唯一 DTO）
 - **响应当前选择**：slot 的 `useProjection(key)` 是宿主提供的**响应式订阅**（`ProjectionValueStore.faceOf`），`modelSelection` 变化会触发重渲染——无需另建订阅通道，但**必须自己消费 `active`**，否则退回记账口径。
 - **页面入口**：P3 走宿主全局面板——`slots.inject('main')` 注册整页，`sidebar.panellist` 注册同 `id` 侧栏行。
 - **P1 槽位**：只挂 `conversation.composer.dock`；不占 `conversation.hero.agentPreset`。
-- **P4 槽位**：挂 `sidebar.footer.action` 取 `wide`，用固定定位贴在 Remote 行上方；入口判定顺序 `wide → showSidebarQuota → 按 sidebarQuotaMode 过滤后的行数`，不满足即返回 null。块按 `sidebarQuotaMode` 渲染全部 `kind === 'subscription'` 的订阅行（每行短名 + 1–3 个 P1 窗口）与全部 `kind === 'api'` 的 API 行（短名 + 今日 + 余额，不画环）；块 `max-height: 45vh` + 内部纵向滚动。整块是可点击触发器（`role=button` / `tabIndex=0` / `aria-expanded`），点击在块上方弹出「显示控制」浮层（「内容」分段 全部 / 仅订阅 / 仅 API、开关「输入框 Pill」与「侧栏额度块」、互斥提示「至少保留一个」、整行按钮「全量看板」跳 P3）。**浮层只写 prefs、不承载数据**：保存走 `PUT /prefs`（写 `showPill` / `showSidebarQuota` / `sidebarQuotaMode`），成功后 `emitPrefs` 让 P1 / P4 立即重取 `/summary`，失败回滚；浮层本身不读、不拼任何数据。不占用 footer 横向行、不改宿主样式。
+- **P4 槽位**：挂 `sidebar.footer.action` 取 `wide`，用固定定位贴在 `.footerActions` 行动态测量的上方（宿主底部入口行；Remote 等可有可无，未装时即头像 / 设置行上方），不依赖 Remote；入口判定顺序 `wide → showSidebarQuota → 按 sidebarQuotaMode 过滤后的行数`，不满足即返回 null。块按 `sidebarQuotaMode` 渲染全部 `kind === 'subscription'` 的订阅行（每行短名 + 1–3 个 P1 窗口）与全部 `kind === 'api'` 的 API 行（短名 + 今日 + 余额，不画环）；块 `max-height: 45vh` + 内部纵向滚动。整块是可点击触发器（`role=button` / `tabIndex=0` / `aria-expanded`），点击在块上方弹出「显示控制」浮层（「内容」分段 全部 / 仅订阅 / 仅 API、开关「输入框 Pill」与「侧栏额度块」、互斥提示「至少保留一个」、整行按钮「全量看板」跳 P3）。**浮层只写 prefs、不承载数据**：保存走 `PUT /prefs`（写 `showPill` / `showSidebarQuota` / `sidebarQuotaMode`），成功后 `emitPrefs` 让 P1 / P4 立即重取 `/summary`，失败回滚；浮层本身不读、不拼任何数据。不占用 footer 横向行、不改宿主样式。
 
 ## Provider 源表（v3.4）
 

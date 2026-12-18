@@ -1,8 +1,8 @@
 {
   "name": "dsh-token-dash",
   "icon": "docs/pic/icon.png",
-  "version": "2.8.0",
-  "description": "DeepSeek Harness 的 Token 与费用看板：9 家供应商开箱即用，预算、订阅配额、余额与用量趋势一屏看清；Pill、浮层、看板与侧栏订阅块四处展示，按刷新间隔统一更新，多 agent 跑不同模型时也能随时看额度；支持第三方 API 计价与本地 JSON 备份。",
+  "version": "2.8.0-local.1",
+  "description": "DSH Token 与费用看板。后端：订阅配额（GLM / Kimi / OpenCode Go / Command Code / MiniMax）、账户余额（DeepSeek / OpenRouter / Ollama）与本地 Token 用量 / 费用统计；第三方 API Key（自建 / 中转 / 本地兼容服务）显示用量与费用，DSH 自定义 API 可读取 Sub2API 余额。前端 4 个入口：P1 输入框底栏右侧 Pill、P2 点 Pill 展开的浮层、P3 侧栏「Token 看板」整页、P4 左侧栏底部头像上方的订阅块。",
   "type": "module",
   "main": "./index.js",
   "exports": {

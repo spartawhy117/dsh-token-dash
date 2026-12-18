@@ -35,9 +35,9 @@
     background: color-mix(in srgb, var(--accent) 16%, transparent);
   }
 
-  .sub-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+  .sub-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; min-height: 24px; }
   .sub-head .name { font-weight: 600; }
-  .sub-head .chip { font-size: 11px; color: var(--muted); }
+  .sub-head .chip { font-size: 12px; color: var(--muted); white-space: nowrap; }
 
   .windows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .win { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
@@ -69,16 +69,17 @@
      API 主区仍是 PercentValue 的 lh:1 + pb:2 —— 那里实测已对齐，不动。 */
   .inline b { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 16px; }
 
-  .range { display: flex; gap: 2px; border: 1px solid var(--border); border-radius: 999px; padding: var(--space-1); width: 100%; box-sizing: border-box; }
-  .range span { flex: 1; text-align: center; font-size: 12px; padding: var(--space-1) 0; border-radius: 999px; color: var(--muted); }
-  .range .on { background: rgba(255, 255, 255, .10); color: var(--text); }
+  /* 范围胶囊 = 当前 Segmented：无边框、圆角 8、容器高 28、选中段浅色圆角 6。 */
+  .range { display: flex; gap: 2px; padding: 2px; height: 28px; box-sizing: border-box; border-radius: 8px; background: rgba(127, 127, 127, .10); width: 100%; }
+  .range span { flex: 1; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 500; height: 24px; padding: 0 4px; border-radius: 6px; color: var(--muted); white-space: nowrap; }
+  .range .on { background: rgba(255, 255, 255, .08); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
 
   .table { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 0 var(--space-2); font-size: 12px; width: 100%; }
   .table .c:first-of-type { max-width: 150px; }
   /* 表头线画在整行上（跨满 4 列）：逐 cell 画会被 column-gap 切成 4 段，与数据行线不等长 */
-  .table .h { font-size: 11px; color: var(--muted); padding-bottom: var(--space-2); }
-  .table .rule { grid-column: 1 / -1; height: 1px; background: var(--border); margin-bottom: var(--space-2); }
-  .table .c { padding: 4px 0; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .table .h { font-size: 12px; color: var(--weak); padding-bottom: 6px; }
+  .table .rule { grid-column: 1 / -1; height: 1px; background: var(--border); margin-bottom: 4px; }
+  .table .c { padding: 5px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 6%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .table .c.num, .table .h.num { text-align: right; }
   .tokens { display: inline-flex; gap: 4px; justify-content: flex-end; white-space: nowrap; }
@@ -89,7 +90,7 @@
 
   .foot { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted); }
   .foot .btn {
-    height: 24px; padding: 0 var(--space-3); border-radius: 6px;
+    height: 22px; padding: 0 7px; border-radius: 6px;
     border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
     background: color-mix(in srgb, var(--accent) 16%, transparent);
     color: var(--accent); font-size: 11px;
@@ -102,8 +103,10 @@
     <div class="panel">
       <div class="ph">
         <span class="t">当前模型</span>
-        <span class="acts"><span>ⓘ</span><span>⟳</span><span>×</span></span>
+        <span class="acts"><span>⟳</span><span>×</span></span>
       </div>
+
+      <div class="sub-head"><span class="name">DeepSeek</span><span class="chip">[ API 用量 ]</span></div>
 
       <div class="summary">
         <span id="used-inline" class="ring-cell"></span>
@@ -111,20 +114,14 @@
         <span class="cell balance"><span class="k">真实余额</span><span class="v">¥87.66</span></span>
       </div>
 
-      <div class="range"><span>当天</span><span>近7天</span><span>近30天</span><span class="on">全部</span></div>
+      <div class="range"><span class="on">当天</span><span>近7天</span><span>近30天</span><span>全部</span></div>
 
       <div class="table">
         <div class="h">模型</div><div class="h num">Tokens</div><div class="h num">请求</div><div class="h num">命中</div>
         <div class="rule"></div>
-        <div class="c" title="DeepSeek-V4.1-Flash-Exp-20251101">DeepSeek-V4.1-Flash-Exp-20251101</div>
-        <div class="c num"><span class="tokens"><b>128.4k</b><span class="sub">[8.0k/12.0k/1.2k]</span></span></div>
-        <div class="c num">4</div><div class="c num">100%</div>
-        <div class="c" title="deepseek-v4.1-flash-preview-long">deepseek-v4.1-flash-preview-long</div>
-        <div class="c num"><span class="tokens"><b>3.2k</b><span class="sub">[3.1k/0/120]</span></span></div>
-        <div class="c num">2</div><div class="c num">42%</div>
         <div class="c" title="DeepSeek-V4.1-Flash">DeepSeek-V4.1-Flash</div>
-        <div class="c num"><span class="tokens"><b>52.0k</b><span class="sub">[20.0k/30.0k/2.0k]</span></span></div>
-        <div class="c num">6</div><div class="c num">66.7%</div>
+        <div class="c num"><span class="tokens"><b>21.2k</b><span class="sub">[8k/12k/1.2k]</span></span></div>
+        <div class="c num">4</div><div class="c num">60%</div>
       </div>
 
       <div class="foot"><span>更新于 12:30</span><button class="btn" type="button">全量看板</button></div>
@@ -133,20 +130,20 @@
     <div class="panel">
       <div class="ph">
         <span class="t">当前模型</span>
-        <span class="acts"><span>ⓘ</span><span>⟳</span><span>×</span></span>
+        <span class="acts"><span>⟳</span><span>×</span></span>
       </div>
 
-      <div class="sub-head"><span class="name">GLM Coding</span><span class="chip">[ 订阅 ]</span></div>
+      <div class="sub-head"><span class="name">OpenCode Go</span><span class="chip">[ 订阅 ]</span></div>
       <div class="windows" id="sub-windows"></div>
 
-      <div class="range"><span>当天</span><span>近7天</span><span>近30天</span><span class="on">全部</span></div>
+      <div class="range"><span class="on">当天</span><span>近7天</span><span>近30天</span><span>全部</span></div>
 
       <div class="table">
         <div class="h">模型</div><div class="h num">Tokens</div><div class="h num">请求</div><div class="h num">命中</div>
         <div class="rule"></div>
-        <div class="c">GLM-5.3</div>
-        <div class="c num"><span class="tokens"><b>52.0k</b><span class="sub">[20.0k/30.0k/2.0k]</span></span></div>
-        <div class="c num">6</div><div class="c num">—</div>
+        <div class="c">Claude Sonnet</div>
+        <div class="c num"><span class="tokens"><b>29.5k</b><span class="sub">[10k/18k/1.5k]</span></span></div>
+        <div class="c num">4</div><div class="c num">64.3%</div>
       </div>
 
       <div class="foot"><span>更新于 12:30</span><button class="btn" type="button">全量看板</button></div>
@@ -171,9 +168,9 @@
   document.getElementById('used-inline').innerHTML = inline(p2.size, p2.stroke, 91.9, 100)
 
   const windows = [
-    { key: '5h', pct: 42.5, rel: '3 小时后' },
-    { key: '周', pct: 18.2, rel: '1 天后' },
-    { key: '月', pct: 3, rel: '18 天后' },
+    { key: '5h', pct: 12, rel: '2 小时后' },
+    { key: '周', pct: 34, rel: '4 天后' },
+    { key: '月', pct: 58, rel: '18 天后' },
   ]
   // 第二行只有倒计时：'剩余 x%' 与环上已用百分比互为补数，代码里已不再渲染（client.js QuotaCell 同口径）
   const windowHtml = (win) => `<span class="win">

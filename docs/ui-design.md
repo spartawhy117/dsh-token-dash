@@ -1,9 +1,10 @@
 # Token 看板 UI 设计
 
 > 唯一 UI 设计真源：视觉、信息层级、文案与交互以本文件为准。<br>
+> **v3.29（2026-12-19 P4 浮层收尾）**——「显示控制」浮层删除「内容」文字标签，三段筛选器与下方开关行等宽、左右外缘对齐（内容行去除额外水平内边距）；「全量看板」改为复用 P2 的 `styles.button` 蓝色小按钮，保留分隔线、右对齐、去掉箭头。详见 §6.1。Issue #2 / #3 见 [P4 计划](plan/active/feature_sidebar_subscription_footer.md) §九。<br>
 > **v3.28（2026-12-19 统一刷新与失败语义，已随 `2.8.0` 发布）**——P1 / P2 / P4 的失败态统一改为按数据源连续失败 3 次才显示「数据获取失败」+ 重试，前 2 次保留旧数据不提示；P2 原有「任一接口失败即全屏重试、`/usage` 失败即清空表格」的 Issue #4 行为已推翻；P1 summary 失败 3 次后 Pill 文本改为「数据获取失败」；P4 API 行余额三态（`余额 —` / `余额 查询失败` / 开关关闭整段不渲染）。详见 §4.3、§4.7 与 [P4 计划](plan/active/feature_sidebar_subscription_footer.md) Issue #1。<br>
 > **v3.27（2026-12-18 P4 v2 续作，已实现 `2.7.1-local.3`）**——P4 由纯展示改为可点击触发器：点击在上方弹出「显示控制」浮层（内容分段 全部 / 仅订阅 / 仅 API、开关 输入框 Pill / 侧栏额度块、互斥提示「至少保留一个」、按钮「全量看板」跳 P3）；块内新增 API 行（短名 + 今日 + 余额，不画环）；订阅行紧凑化（环 14/2 → 10/1.5、间距 4 → 2 / 2 / 1px）；**名称只缩写三家**（`OpenCode Go` → `OC`、`Command Code` → `CC`、`OpenRouter` → `OR`），其余保留短名，`title` 与 `aria-label` 仍用全名；P3 设置胶囊新增「显示」行（三个开关）。详见 §6.1。实施计划与验收见 [P4 计划](plan/active/feature_sidebar_subscription_footer.md)。<br>
-> **v3.26（2026-12-18 侧栏底部订阅块 P4，已实现 `2.7.1-local.2`）**——新增左侧栏底部（Remote 上方）常驻订阅块：全部订阅 provider 各占一行，行内按其窗口数横排 P1 订阅段（窗口标签 + InlineRing 14/2 + 已用 %，窗口间「・」）；纯展示、无交互、无浮层，收起或 0 家订阅时不渲染。其余沿用 v3.25。<br>
+> **v3.26（2026-12-18 侧栏底部订阅块 P4，已实现 `2.7.1-local.2`）**——新增左侧栏底部（用户头像 / 设置入口上方）常驻订阅块：全部订阅 provider 各占一行，行内按其窗口数横排 P1 订阅段（窗口标签 + InlineRing 14/2 + 已用 %，窗口间「・」）；纯展示、无交互、无浮层，收起或 0 家订阅时不渲染。其余沿用 v3.25。<br>
 > **v3.25（2026-12-05 卡头与区域胶囊，已实现 `2.6.0-local.5`）**——卡头去掉重复的 `[ 订阅 ]` / `[ API 用量 ]`；区域控件改为两段胶囊「中国 | 海外」放卡顶右上角：容器 999 圆角、高 22、内边距 2、边框 `accent 32%`、底 `accent 10%`；段高 18、`padding 0 10`、11px/600，选中段实心 `--td-accent` + 深色字，未选段透明 + 次要色、hover `accent 16%`；点未选段即切换并写设置，单区时另一段置灰不可点。「自动 · / 手动 ·」文案不再出现在界面。原型：[`p3-region-capsule.html`](../tools/preview/templates/p3-region-capsule.html)。<br>
 > **v3.24（2026-12-05 区域徽标扩到按量卡与 GLM / Kimi / Qwen）**——按量卡卡顶与订阅卡共用同一个区域徽标：有 `provider.regions` 才渲染（Qwen 会出现），无区域能力的按量卡头部不变；GLM / Kimi / Qwen 的区域由「自动 / 国内 / 国际」三态切换并持久化，币种随区域。其余沿用 v3.23。<br>
 > **v3.23（2026-12-05 P3 双币趋势按柱悬停）**——双币「费用」悬停改为按最近柱命中：柱中心、柱间 gap、短柱上方、零高柱列都以指针 x 选 CNY / USD 柱，虚线 / 圆点 / 浮层跟随该柱，不再回退日期槽中心；单币仍按等分槽。其余沿用 v3.22。<br>
@@ -26,7 +27,7 @@
 |---|---|---|---|
 | 2026-12-19 | **v3.28** | **统一刷新与失败语义**：按数据源连续失败 3 次才显示「数据获取失败」+ 重试，前 2 次保留旧数据；P2 旧「失败即清空」推翻；P1 失败文案；P4 API 行余额三态 | 已随 2.8.0 发布 |
 | 2026-12-18 | **v3.27** | **P4 v2 续作**：可点击触发器 + 「显示控制」浮层（含内容分段，选中段用 P2 浅蓝）；API 行；订阅行紧凑化（环 10/1.5、间距 2 / 2 / 1px）；三家缩写码 `OC` / `CC` / `OR`；图标入块右内边距；P3「显示」行三开关 | 已实现（2.7.1-local.3） |
-| 2026-12-18 | **v3.26** | **侧栏底部订阅块 P4**：左侧栏 Remote 上方常驻；全部订阅 provider 各一行，行内横排其 1–3 个 P1 窗口（标签 + 环 + 已用 %，窗口间「・」）；纯展示无交互、无浮层；收起态与 0 家时不渲染 | 已实现（2.7.1-local.2） |
+| 2026-12-18 | **v3.26** | **侧栏底部订阅块 P4**：左侧栏底部（用户头像 / 设置入口上方，Remote 等入口之上）常驻；全部订阅 provider 各一行，行内横排其 1–3 个 P1 窗口（标签 + 环 + 已用 %，窗口间「・」）；纯展示无交互、无浮层；收起态与 0 家时不渲染 | 已实现（2.7.1-local.2） |
 | 2026-12-05 | **v3.25** | **卡头与区域胶囊**：卡头删除重复的 `[ 订阅 ]` / `[ API 用量 ]`；区域改两段胶囊「中国 / 海外」放卡顶右上角，选中段实心 accent、点未选段切换并持久化，单区另一段置灰 | 已实现（2.6.0-local.5） |
 | 2026-12-05 | **v3.24** | **区域徽标扩面**：按量卡卡顶复用同一徽标（仅 `regions` 存在时渲染，Qwen 会出现）；GLM / Kimi / Qwen 三态切换（自动 / 国内 / 国际）持久化，币种随区域 | 已实现（2.6.0-local.4） |
 | 2026-12-05 | **v3.23** | **P3 双币趋势按柱悬停**：柱中心 / 柱间 gap / 短柱上方 / 零高柱列都以指针 x 选最近的 CNY / USD 柱；虚线、圆点、浮层跟随该柱，不再回退槽中心；单币仍按等分槽 | 已实现（2.6.0-local.3） |
@@ -524,7 +525,7 @@ API 用量（按供应商）   卡片网格：名称 + QuotaGauge + 预算输入
 ## 6. P4 侧栏底部订阅块
 
 ```text
-位置：左侧栏底部、Remote 行上方
+位置：左侧栏底部、用户头像 / 设置入口上方（Remote 等底部入口装有则位于它们之上，未装时紧贴头像）
 形式：每个订阅 provider 一行
   GLM              5h ◔ 42.5% ・ 周 ◔ 18.2%
   Kimi             5h ◔ 30%   ・ 周 ◔ 12% ・ 月 ◔ 4.8%
@@ -533,7 +534,7 @@ API 用量（按供应商）   卡片网格：名称 + QuotaGauge + 预算输入
 
 | 项 | 规格 |
 |---|---|
-| 位置 | 左侧栏底部、`Remote` 行上方；挂在宿主 `sidebar.footer.action` 槽位取 `wide`，渲染为贴在该行上方的固定块，不改宿主 footer 的横向排布、不挤压 Remote 等既有入口 |
+| 位置 | 左侧栏底部、用户头像 / 设置入口上方（Remote 等底部入口装有则位于它们之上，未装时紧贴头像）；挂在宿主 `sidebar.footer.action` 槽位取 `wide`，渲染为贴在该槽位行上方的固定块，不依赖 Remote 是否安装，不改宿主 footer 的横向排布、不挤压既有入口 |
 | 范围 | `SummaryVM.providers` 中全部 `kind === 'subscription'` 的 provider，保持 VM 顺序；不做 provider 特判、不勾选、不筛选 |
 | 块内容 | 短名：VM `name` 去掉末尾 `Coding`（如 `GLM Coding` → `GLM`、`Kimi Coding` → `Kimi`），过长省略，`title` 保留 VM 全名；其后接 1–3 个窗口，窗口按 `5h → 周 → 月` 原序横排，标签 + InlineRing + 已用 %，窗口间用 U+30FB「・」且两侧不加空格 |
 | 复用 | 窗口节点用 P1 订阅段的 `SubWindow`（`showTime: false`、`ringSize: 14`、`ringStroke: 2`、`labelFontSize: 12`）及 `InlineRing` / `ProgressRing` / `windowLabel` / `fmtPercent`；**不新造环、数字或标签控件**，不改现有几何与对齐 |
@@ -548,12 +549,12 @@ API 用量（按供应商）   卡片网格：名称 + QuotaGauge + 预算输入
 
 ### 6.1 P4 v2 续作（已实现，v3.27）
 
-> 状态：**已实现**（本地包 `2.7.1-local.3`；`2.8.0` 起含 Issue #1 刷新节奏与失败态）。实施顺序与验收见 [P4 计划](plan/active/feature_sidebar_subscription_footer.md) §3.2。§6 保留 v1 形态作为历史记录，运行时以本节为准。
+> 状态：**已实现**（本地包 `2.7.1-local.3`；`2.8.0` 起含 Issue #1 刷新节奏与失败态；2026-12-19 完成 Issue #2 / #3 浮层收尾）。实施顺序与验收见 [P4 计划](plan/active/feature_sidebar_subscription_footer.md) §三 / §五。§6 保留 v1 形态作为历史记录，运行时以本节为准。
 
 | 项 | 规格 |
 |---|---|
-| 触发器 | 整块可点：`role=button`、`tabIndex=0`、`aria-expanded`、`Enter` / `Space` 触发；块右缘居中常驻 12px 弱色滑杆图标，hover 时图标加深、块底色 `color-mix(in srgb, currentColor 6%, transparent)`；浮层打开时再次点击 = 关闭；图标放在块自身的右内边距里（`padding: 6px 18px 4px 6px` + `right: 3px`），行容器 `padding-right: 0` 不再额外让位；内容右缘与图标留 3px 间隙，实测无重叠 |
-| 浮层 | 贴块上沿 8px、`width = min(236, 行宽)`；自上而下：标题「显示控制」→「内容」分段（全部 / 仅订阅 / 仅 API，复用 `Segmented`）→ 开关行「输入框 Pill」→ 开关行「侧栏额度块」→ 11px 提示「至少保留一个」→ 整行按钮「全量看板」（跳 P3）；外部 `mousedown` 与 `Escape` 关闭 |
+| 触发器 | 整块可点：`role=button`、`tabIndex=0`、`aria-expanded`、`Enter` / `Space` 触发；hover 时块底色 `color-mix(in srgb, currentColor 6%, transparent)`；浮层打开时再次点击 = 关闭；常驻滑杆图标已于 local.5 删除，块内边距 `6px 9px 4px` |
+| 浮层 | 贴块上沿 8px、`width = min(236, 行宽)`；自上而下：标题「显示控制」→ 内容分段（全部 / 仅订阅 / 仅 API，复用 `Segmented`；**无「内容」文字标签**，内容行 `padding: 0`、左右外缘与开关行一致）→ 开关行「输入框 Pill」→ 开关行「侧栏额度块」→ 11px 提示「至少保留一个」→ 分隔线 → 右对齐「全量看板」按钮（复用 P2 `styles.button`，无箭头，跳 P3）；外部 `mousedown` 与 `Escape` 关闭 |
 | 分段选中态 | 与 P2 按钮同款浅蓝：选中段 `background: color-mix(in srgb, var(--td-accent) 16%, transparent)` + `color: var(--td-accent)` + `font-weight: 600`；未选段透明 + muted；容器 1px 边框 + 6px 圆角不变 |
 | 互斥 | P1 与 P4 至少一个开启：另一个已关时当前开关禁用（半透明 + `not-allowed`）并给提示；数据层再兜一层（两者皆 `false` → `showPill = true`）。「内容」分段是 P4 自身的设置，**永不禁用**；P4 关闭时侧栏内无浮层入口，须从 P3「显示」行重新打开 |
 | 内容模式 | prefs `sidebarQuotaMode` ∈ `all` / `subscription` / `api`（默认 `all`）；被过滤的一类整类不渲染、不占位；过滤后再判「行数 > 0」 |
@@ -561,7 +562,7 @@ API 用量（按供应商）   卡片网格：名称 + QuotaGauge + 预算输入
 | 订阅行紧凑规格 | 环 `ringSize: 10` / `ringStroke: 1.5`（`SubWindow` 入参）；窗口内标签↔环↔百分比 gap 2；窗口组内窗口 gap 2；分隔符「・」两侧 margin 1px；名称↔窗口组 column-gap 3；字号不变（12px / 16px 行盒）；阈值与配色不变（`SUB_CRITICAL = 90`）。`SubWindow` / `InlineRing` 各加可选 `gap` 入参（默认 4），P1 输入框 Pill 保持 14/2 与 gap 4 |
 | 名称缩写 | **只缩写三家**：`OpenCode Go` → `OC`、`Command Code` → `CC`、`OpenRouter` → `OR`（API 行）；其余保留现有短名（`GLM` / `Kimi` / `MiniMax` / `DeepSeek` / `通义千问` 等），不做全量缩写表。查表按 `provider.id`（`opencode-go` / `command-code` / `openrouter`），未命中回退「去末尾 `Coding` + 省略」。缩写只改视觉文本：`title` 与块级 `aria-label` 仍用 VM 全名 |
 | 换行 | 行容器保持 `flex-wrap: wrap` 自适应：名称 + 窗口组放得下就同一行，放不下时窗口组整组换到下一行（不拆窗口、不截断、无 `+N`）；不做固定两行。实测（最终规格）：264 / 280 / 420 三档五家订阅全部单行、块高均 193px、横向溢出 0；264 下各行余量 GLM 58 / Kimi 8 / OC 19 / CC 88 / MiniMax 55px。换行退化为第三方长名 / 更多窗口 / 更窄侧栏的兜底 |
-| 高度守卫 | 块 `max-height: 45vh` + 内部纵向滚动；滚动条贴块右缘，不影响 Remote / 设置 |
+| 高度守卫 | 块 `max-height: 45vh` + 内部纵向滚动；滚动条贴块右缘，不影响底部入口 / 设置 |
 | 开关与同步 | prefs `showPill` / `showSidebarQuota`（默认 `true`）+ `sidebarQuotaMode`（默认 `all`）；P3 设置胶囊新增「显示」行承载三个开关（输入框 Pill / 侧栏额度块 / 账户余额），第 1 行只留刷新间隔；保存成功后 P1–P4 由共享 `vmStore` 本地合成 prefs 即时重渲染，不重取 `/summary`、不等刷新周期（Issue #1）；失败回滚并显示原因 |
 | 入口判定 | `wide` → `showSidebarQuota` → 按 `sidebarQuotaMode` 过滤后的行数；任一不满足即整块不渲染 |
 | 原型 | 探索稿 [`tools/preview/drafts/sidebar-sub-footer-v2.html`](../tools/preview/drafts/sidebar-sub-footer-v2.html)（`npm run preview drafts/sidebar-sub-footer-v2`）：264 / 280 / 420 / 56px、浮层、互斥两态、余额关闭、块关闭、仅订阅 / 仅 API、守卫态；P3 探索稿 [`tools/preview/drafts/p3-settings-display.html`](../tools/preview/drafts/p3-settings-display.html)。定稿模板仍为 [`tools/preview/templates/sidebar-sub-footer.html`](../tools/preview/templates/sidebar-sub-footer.html)（v1 形态） |

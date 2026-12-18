@@ -620,7 +620,7 @@ try {
   await popover.waitFor({ timeout: 4000 })
   assert.equal(await popover.getAttribute('role'), 'dialog')
   assert.match(await popover.innerText(), /显示控制/)
-  assert.match(await popover.innerText(), /内容/)
+  assert.doesNotMatch(await popover.innerText(), /^内容$/m, 'content label text is removed')
   assert.match(await popover.innerText(), /输入框 Pill/)
   assert.match(await popover.innerText(), /侧栏额度块/)
   assert.match(await popover.innerText(), /全量看板/)
@@ -628,6 +628,30 @@ try {
   assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-all').count(), 1)
   assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-subscription').count(), 1)
   assert.equal(await popover.getByTestId('token-dash-subfoot-pop-mode-api').count(), 1)
+  // Issue #2：筛选器与两个开关行左右外缘一致；Issue #3：底部按钮复刻 P2 蓝色小按钮、无箭头
+  const edges = await popover.evaluate((node) => {
+    const rectOf = (selector) => {
+      const found = node.querySelector(selector)
+      const rect = found?.getBoundingClientRect()
+      return rect === undefined || rect === null ? null : { left: rect.left, right: rect.right }
+    }
+    return { mode: rectOf('[data-testid=token-dash-subfoot-pop-mode]'), row: rectOf('[data-testid=token-dash-subfoot-pop-option]') }
+  })
+  assert.ok(edges.mode !== null && edges.row !== null, 'mode filter and switch rows are measured')
+  assert.ok(Math.abs(edges.mode.left - edges.row.left) <= 1, `mode filter left edge aligns with switch row: ${edges.mode.left} vs ${edges.row.left}`)
+  assert.ok(Math.abs(edges.mode.right - edges.row.right) <= 1, `mode filter right edge aligns with switch row: ${edges.mode.right} vs ${edges.row.right}`)
+  const openBoard = popover.getByTestId('token-dash-subfoot-open-board')
+  const boardBtnStyle = await openBoard.evaluate((node) => {
+    const style = getComputedStyle(node)
+    const rect = node.getBoundingClientRect()
+    const row = node.closest('[data-testid=token-dash-subfoot-popover]')?.querySelector('[data-testid=token-dash-subfoot-pop-option]')?.getBoundingClientRect()
+    return { height: Math.round(rect.height), borderRadius: style.borderRadius, fontSize: style.fontSize, right: rect.right, rowRight: row?.right ?? null }
+  })
+  assert.equal(boardBtnStyle.height, 22, 'open board button matches P2 compact button height')
+  assert.equal(boardBtnStyle.borderRadius, '6px', 'open board button matches P2 radius')
+  // styles.button 的顺序是 fontSize: 11 后接 font: inherit，计算值随宿主继承字号（与 P2 按钮同源，当前为 12px）
+  assert.equal(boardBtnStyle.fontSize, '12px', 'open board button matches the computed P2 button font size')
+  assert.ok(boardBtnStyle.rowRight !== null && Math.abs(boardBtnStyle.right - boardBtnStyle.rowRight) <= 1, 'open board button right edge aligns with switch rows')
   // 浮层贴块上沿 8px，左侧对齐，宽 min(236, 块宽)
   const popBox = await popover.boundingBox()
   assert.ok(popBox !== null && subfootBox !== null)

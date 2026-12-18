@@ -22,17 +22,24 @@
 <p align="center">
   <img src="https://img.shields.io/github/v/tag/spartawhy117/dsh-token-dash?label=version&sort=semver" alt="version" />
   <img src="https://img.shields.io/npm/dt/dsh-token-dash?logo=npm&label=npm%20downloads" alt="npm downloads" />
-  <img src="https://img.shields.io/badge/DSH-0.3.0--rc.1_tested-4c8bf5" alt="DSH tested" />
+  <img src="https://img.shields.io/npm/v/@deepseek-ai/dsh?label=DSH%20latest&color=4c8bf5" alt="DSH latest version" />
   <img src="https://img.shields.io/github/license/spartawhy117/dsh-token-dash?label=license" alt="license" />
   <a href="https://awesome-dsh-plugin.com/zh/p/spartawhy117/dsh-token-dash"><img src="https://img.shields.io/badge/awesome--dsh--plugin-listed-6ea8ff" alt="awesome-dsh-plugin" /></a>
 </p>
 
-## 四个入口
+## 四个入口（P1–P4）
 
-- **Pill**：输入框底栏右侧，一行看当前模型的预算环、今日花费与真实余额；订阅模型显示各窗口的用量环。
-- **浮层**：点 Pill 展开，API 态看预算、余额与用量表，订阅态看 2–3 个窗口的剩余百分比与倒计时；底部可进全量看板。
-- **整页看板**：已配置供应商的卡片、四格摘要（Tokens / 费用 / 缓存命中率 / 请求）、可切指标的趋势图（费用支持双币种双轴）、模型明细与底部设置胶囊。
-- **侧栏订阅块（P4）**：左侧栏底部 Remote 行上方，每个订阅供应商一行显示短名（如 GLM、Kimi，OpenCode Go / Command Code / OpenRouter 缩为 OC / CC / OR）与 1–3 个订阅窗口的环和已用 %；按量供应商行显示今日消耗与余额（不画环；余额未配置 / 不支持时显示「余额 —」，查询失败显示「余额 查询失败」）。点一下这块会在上方弹出「显示控制」浮层：切换显示内容（全部 / 仅订阅 / 仅 API）、开关输入框 Pill 与侧栏额度块、或点「全量看板」跳整页看板；侧栏收起或两块都关闭时不显示。**多 agent 用不同模型跑子代理时，常驻的侧栏块能让你边跑边快速观察各家额度变化**，不用切到看板或逐个打开浮层。
+- **P1 · Pill（输入框底栏右侧）**
+  一行看当前模型的预算环、今日花费与真实余额；订阅模型显示各窗口的用量环。
+- **P2 · 浮层（点 Pill 向上展开）**
+  API 态看预算、余额与用量表，订阅态看 2–3 个窗口的剩余百分比与倒计时；底部可进全量看板。
+- **P3 · 整页看板（左侧栏「Token 看板」入口）**
+  已配置供应商的卡片、四格摘要（Tokens / 费用 / 缓存命中率 / 请求）、可切指标的趋势图（费用支持双币种双轴）、模型明细与底部设置胶囊。
+- **P4 · 侧栏订阅块（左侧栏底部、用户头像 / 设置入口上方）**
+  - **订阅行**：短名（OpenCode Go / Command Code / OpenRouter 缩为 OC / CC / OR）＋ 1–3 个窗口环与已用 %。
+  - **按量行**：今日消耗与余额；无余额显示「余额 —」，查询失败显示「余额 查询失败」。
+  - **显示控制**：点一下向上展开，可切内容（全部 / 仅订阅 / 仅 API）、开关 Pill 与侧栏块、跳「全量看板」；侧栏收起或两块都关时不显示。
+  - **多 agent**：常驻侧栏，边跑子代理边看各家额度变化，不用切看板或打开浮层。
 
 未配置的供应商不出卡；查询失败时保留上一次结果并标「数据待更新」，没有旧数据则显示「查询失败」；限流时保留数值并标「限流中」。
 
@@ -42,19 +49,25 @@
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/readme-p1.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/readme-p1.png" alt="P1 输入框 Pill" width="60%" /></a>
 </p>
 
+<p align="center"><sub><b>P1 输入框 Pill</b>：常驻输入框底栏右侧；API 态看预算环、今日花费与真实余额，订阅态看 1–3 个窗口的环与已用 %，点一下展开浮层。</sub></p>
+
 <p align="center">
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/readme-p2.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/readme-p2.png" alt="P2 浮层" width="60%" /></a>
 </p>
+
+<p align="center"><sub><b>P2 浮层</b>：点 Pill 向上展开；API 态看预算、余额与用量表，订阅态看 2–3 个窗口的剩余百分比与倒计时，底部可进全量看板。</sub></p>
 
 <p align="center">
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/settings.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/settings.png" alt="P3 整页看板" width="60%" /></a>
 </p>
 
+<p align="center"><sub><b>P3 整页看板</b>：从左侧栏「Token 看板」入口打开；供应商卡片、四格摘要、可切指标趋势图（费用双币种双轴）、模型明细与底部设置胶囊。</sub></p>
+
 <p align="center">
   <a href="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/readme-p4.png"><img src="https://raw.githubusercontent.com/spartawhy117/dsh-token-dash/main/docs/pic/readme-p4.png" alt="P4 侧栏额度块与显示控制浮层" width="32%" /></a>
 </p>
 
-<p align="center"><sub><b>P4 侧栏额度块</b>：常驻左侧栏底部，多 agent 用不同模型跑子代理时也能快速观察各家额度变化；点一下打开「显示控制」浮层。</sub></p>
+<p align="center"><sub><b>P4 侧栏订阅块</b>：常驻左侧栏底部、用户头像 / 设置入口上方，多 agent 用不同模型跑子代理时也能快速观察各家额度变化；点一下打开「显示控制」浮层。</sub></p>
 
 ## 支持的订阅与 API Key
 
@@ -96,7 +109,7 @@
 
 ## 安装
 
-需要 DSH `0.2.1` 或更新版本（已验证版本见徽章）；桌面版自带运行时，不用单独安装 Node。
+需要 DSH `0.2.1` 或更新版本；徽章显示 npm 上 DSH 的最新版本，不随本插件手动更新。桌面版自带运行时，不用单独安装 Node。
 
 ```bash
 # 方式一：npm 安装（推荐）
