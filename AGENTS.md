@@ -99,7 +99,7 @@
 ## 7. 安全
 
 - 不读取 `~/.dsh/.credentials.yaml`；凭据只经宿主 `ctx.credentials.resolve(...)`。
-- 余额查询仅限 DeepSeek / Kimi / GLM / OpenRouter / Qwen 官方接口；第三方显示“第三方不支持”且不请求。
+- 余额/额度查询只访问各 provider 官方接口（DeepSeek / Kimi / GLM / OpenRouter / Qwen / OpenCode Go / Command Code / Ollama / MiniMax）；第三方显示“第三方不支持”且不请求。
 - 密钥、cookie、token 不得出现在源码、日志、fixture 或提交信息中。
 
 ## 8. 汇报

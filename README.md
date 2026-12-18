@@ -58,10 +58,10 @@
 | DeepSeek | DS 账号钱包 / `DEEPSEEK_API_KEY` | API：余额、本月已花、预算 |
 | Zhipu GLM Coding | `ZAI_CODING_CN_API_KEY`（中国）/ `ZAI_API_KEY`（海外）/ `ZHIPU_API_KEY` / `GLM_API_KEY` | 订阅：5h + 周窗口；卡顶胶囊切中国 / 海外 |
 | Kimi Coding | `KIMI_API_KEY` / `KIMI_CODING_API_KEY`；可选 `MOONSHOT_API_KEY` | 订阅：5h + 周/月窗口；可回落余额；卡顶胶囊切中国 / 海外 |
-| OpenRouter | `OPENROUTER_API_KEY` | API：Credits（USD） |
+| OpenRouter | `OPENROUTER_API_KEY`；可选 `OPENROUTER_MANAGEMENT_API_KEY` | API：Credits（USD）；卡片说明行显示 Key 级消费上限或月消费 |
 | Qwen | `DASHSCOPE_API_KEY`（CNY）/ `DASHSCOPE_INTL_API_KEY`（USD）/ `QWEN_API_KEY` | API：仅本地用量；余额不支持；卡顶胶囊切中国 / 海外 |
 | OpenCode Go | `OPENCODE_API_KEY` / `OPENCODE_GO_API_KEY` | 订阅：5h / 周 / 月窗口（USD） |
-| Command Code | `COMMAND_CODE_API_KEY` + `COMMAND_CODE_ORG_ID` | 订阅：5h + 周窗口、Credits（CNY） |
+| Command Code | `COMMAND_CODE_API_KEY` + `COMMAND_CODE_ORG_ID` | 订阅：5h + 周窗口（USD） |
 | Ollama Cloud | `OLLAMA_API_KEY` | API：套餐剩余 + 购买余额（USD）、30 天渠道用量 |
 | MiniMax | `MINIMAX_CN_API_KEY`（国内）/ `MINIMAX_API_KEY`（国际） | 订阅：5h + 周窗口，自动识别国内/国际站；`sk-api-` 按量 Key 显示余额 |
 | 其它任意 provider | 无需凭据 | API：按模型名计价；未定价可补算 |
@@ -71,7 +71,9 @@
 - Ollama 用「自定义 OpenAI 兼容供应商」接入，route id 必须填 `ollama`；OpenCode Go 配好 LLM 路由即可复用 `OPENCODE_API_KEY`。
 - 区域（中国 / 海外）用卡顶右上角的两段胶囊切换，写在本地设置里、重启保持：GLM / Kimi / Qwen 由 Key 名给出默认区（`ZAI_CODING_CN_API_KEY` → 中国、`ZAI_API_KEY` → 海外、`DASHSCOPE_INTL_API_KEY` → 海外），点另一段即可切换、切错只是币种不对或查询失败；MiniMax 例外，只填 Key 就自动识别，单 Key 时另一段置灰。
 - 订阅模型只计 Tokens、不计费用；计费形态按 Key 固定，余额查询失败不会清零当天记账。
-- **不覆盖**：不读 Cookie、控制台、宿主配置或本机登录态。
+- **不覆盖**：不读 Cookie、控制台或本机登录态；除上面「DSH 自定义 API」读取宿主路由的 `baseURL` / `apiKeyEnv` 外，不读宿主配置。
+- **OpenRouter Key 明细**：`/api/v1/key` 返回的是 Key 级消费上限（cap，不是账户余额）；`/api/v1/credits` 需要 Management Key 或管理员个人 Key，普通 Key 返回 403 时只隐藏 Credits，仍显示 Key 明细。
+- **Command Code Credits**：Credits 余额已从接口解析为 USD（monthly / purchased / free 三池），但当前订阅卡不展示，卡片只有 5h / 周窗口。
 
 ## 计费与统计口径
 

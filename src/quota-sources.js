@@ -114,25 +114,58 @@ export function parseOpenCodeUsage(body) {
   return windows
 }
 
-/** Command Code：credits（数字或对象）+ windowLimits.fiveHour / weekly。 */
+/**
+ * Command Code：`credits` 三池（monthlyCredits/purchasedCredits/freeCredits）
+ * + `windowLimits.fiveHour/weekly`（顶层或 credits 内嵌）。
+ * 窗口 lane 为 `{ used, cap, resetAt }`（USD），旧百分比形状继续兼容。
+ */
 export function parseCommandCodeCredits(body) {
   const data = body?.data ?? body
   const rawCredits = data?.credits ?? data?.credit ?? data?.balance
-  const amount = pickNumber(
-    typeof rawCredits === 'object' && rawCredits !== null ? rawCredits.amount : rawCredits,
-    typeof rawCredits === 'object' && rawCredits !== null ? rawCredits.balance : undefined,
-    typeof rawCredits === 'object' && rawCredits !== null ? rawCredits.value : undefined,
-  )
-  const limits = data?.windowLimits ?? data?.window_limits ?? data?.limits ?? data
+  const ledger = typeof rawCredits === 'object' && rawCredits !== null && !Array.isArray(rawCredits) ? rawCredits : null
+  const pools = [
+    pickNumber(ledger?.monthlyCredits),
+    pickNumber(ledger?.purchasedCredits),
+    pickNumber(ledger?.freeCredits),
+  ]
+  const hasPools = pools.some((value) => value !== null)
+  const poolAmount = hasPools ? pools.reduce((sum, value) => sum + Math.max(0, value ?? 0), 0) : 0
+  const amount = hasPools
+    ? round6(poolAmount)
+    : pickNumber(
+      ledger === null ? rawCredits : ledger.amount,
+      ledger?.balance,
+      ledger?.value,
+    )
+  const limits = data?.windowLimits ?? data?.window_limits ?? data?.limits ?? ledger?.windowLimits ?? ledger?.window_limits ?? data
   const windows = []
-  const five = parseWindow(limits?.fiveHour ?? limits?.five_hour, '5h')
-  const week = parseWindow(limits?.weekly ?? limits?.week, 'week')
+  const five = parseCommandCodeWindow(limits?.fiveHour ?? limits?.five_hour, '5h')
+  const week = parseCommandCodeWindow(limits?.weekly ?? limits?.week, 'week')
   if (five !== null) windows.push(five)
   if (week !== null) windows.push(week)
   const balance = amount === null
     ? null
-    : { amount, status: 'ok', currency: 'CNY', updatedAt: Date.now() }
+    : { amount, status: 'ok', currency: 'USD', updatedAt: Date.now() }
   return { windows, balance }
+}
+
+/** Command Code lane：`{ used, cap, resetAt }`；旧形状退回 parseWindow。 */
+function parseCommandCodeWindow(raw, key) {
+  if (raw === null || raw === undefined || typeof raw !== 'object') return null
+  const used = pickNumber(raw.used)
+  const cap = pickNumber(raw.cap)
+  if (used === null || cap === null || cap <= 0) return parseWindow(raw, key)
+  const resetRaw = raw.resetAt ?? raw.reset_at ?? raw.resetsAt ?? raw.resets_at
+  let resetNumber = Number(resetRaw)
+  if (!Number.isFinite(resetNumber) && typeof resetRaw === 'string') resetNumber = Date.parse(resetRaw)
+  let resetAt = Number.isFinite(resetNumber) && resetNumber > 0 ? resetNumber : undefined
+  if (resetAt !== undefined && resetAt < 10_000_000_000) resetAt *= 1000
+  return {
+    key,
+    usedPercent: round2(clampPercent((used / cap) * 100)),
+    ...(resetAt === undefined ? {} : { resetAt }),
+    source: 'official',
+  }
 }
 
 function round2(value) {
@@ -320,7 +353,7 @@ export const PROVIDER_SOURCES = [
   {
     id: 'command-code',
     kind: 'subscription',
-    currency: 'CNY',
+    currency: 'USD',
     credential: { type: 'bearer', refs: ['COMMAND_CODE_API_KEY'] },
     preflight: { refs: ['COMMAND_CODE_ORG_ID'], param: 'orgId' },
     quota: { url: COMMAND_CODE_CREDITS, parse: parseCommandCodeCredits },

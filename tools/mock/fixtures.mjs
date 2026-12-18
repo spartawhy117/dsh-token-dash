@@ -78,14 +78,14 @@ export const summary = {
         { key: 'month', usedPercent: 58, resetAt: now + 18 * 86400_000 },
       ],
     }),
-    provider('command-code', 'Command Code', 'subscription', 'CNY', {
+    provider('command-code', 'Command Code', 'subscription', 'USD', {
       canSubscribe: false,
       usage: { todayTokens: 6_000, monthTokens: 120_000, todayCost: 0, monthCost: 0, requests: 5 },
       windows: [
         { key: '5h', usedPercent: 96, resetAt: now + 90 * 60_000 },
         { key: 'week', usedPercent: 61, resetAt: now + 5 * 86400_000 },
       ],
-      credits: { amount: 12.5, status: 'ok', currency: 'CNY', updatedAt: now },
+      credits: { amount: 12.5, status: 'ok', currency: 'USD', updatedAt: now },
     }),
   ],
   pricingLinks: [
@@ -151,7 +151,7 @@ const monthModels = [
   row('qwen', 'Qwen', 'qwen3.8-max', 'Qwen3.8-Max', 'api', 'CNY', 0.4, { input: 50_000, cacheRead: 20_000, cacheWrite: 0, output: 10_000 }, 24),
   row('zhipu', 'GLM Coding', 'glm-5.3', 'GLM-5.3', 'subscription', 'CNY', 0, { input: 300_000, cacheRead: 520_000, cacheWrite: 0, output: 40_000 }, 64, false, { cost: 12.4, priced: true }),
   row('opencode-go', 'OpenCode Go', 'claude-sonnet', 'Claude Sonnet', 'subscription', 'USD', 0, { input: 60_000, cacheRead: 120_000, cacheWrite: 0, output: 8_000 }, 22, false, { cost: 0.82, priced: true }),
-  row('command-code', 'Command Code', 'gpt-5.4', 'GPT-5.4', 'subscription', 'CNY', 0, { input: 20_000, cacheRead: 40_000, cacheWrite: 0, output: 4_000 }, 6),
+  row('command-code', 'Command Code', 'gpt-5.4', 'GPT-5.4', 'subscription', 'USD', 0, { input: 20_000, cacheRead: 40_000, cacheWrite: 0, output: 4_000 }, 6),
 ]
 
 const todayModels = [

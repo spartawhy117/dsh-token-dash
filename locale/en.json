@@ -155,5 +155,8 @@
   "海外": "Global",
   "切换区域：中国 / 海外": "Switch region: China / global",
   "离线缓存": "Offline cache",
-  "内置目录": "Built-in catalog"
+  "内置目录": "Built-in catalog",
+  "Key 剩余 {left} / {cap}": "Key left {left} / {cap}",
+  "Key 上限 {cap}": "Key cap {cap}",
+  "Key 月消费 {value}": "Key monthly spend {value}"
 }

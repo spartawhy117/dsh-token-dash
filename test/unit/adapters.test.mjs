@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { logAdapterEvents, logAdapterFailures, missSignature, parseGlmQuota, parseKimiQuota, parseOpenRouterCredits, readProviders, readSubscriptions, resetRegionPins, toSnapshot } from '../../src/adapters.js'
+import { logAdapterEvents, logAdapterFailures, missSignature, parseGlmQuota, parseKimiQuota, parseOpenRouterCredits, parseOpenRouterKey, readProviders, readSubscriptions, resetRegionPins, toSnapshot } from '../../src/adapters.js'
 import { parseCommandCodeCredits, parseOpenCodeUsage } from '../../src/quota-sources.js'
 import { emptyState, stampProviderKinds } from '../../src/core.js'
 
@@ -53,6 +53,28 @@ test('GLM parses TOKENS_LIMIT unit 3/6 and ignores TIME_LIMIT', () => {
     },
   })
   assert.deepEqual(windows.map((item) => [item.key, item.usedPercent]), [['5h', 42.5], ['week', 18.2]])
+})
+
+test('GLM CREDIT_LIMIT：credit 字段优先，percentage 兜底；unit 6 仍按周', () => {
+  const windows = parseGlmQuota({
+    data: {
+      limits: [
+        { type: 'CREDIT_LIMIT', unit: 3, number: 5, usage: 1000, remaining: 700, currentValue: 400, nextResetTime: 100 },
+        { type: 'CREDIT_LIMIT', unit: 6, number: 1, usage: 1000, remaining: 250, currentValue: 100, percentage: 99 },
+        { type: 'TOKENS_LIMIT', unit: 6, number: 7, percentage: 20 },
+        { type: 'TIME_LIMIT', unit: 5, number: 1, usage: 1000, remaining: 100, percentage: 12 },
+      ],
+    },
+  })
+  assert.deepEqual(windows.map((item) => [item.key, item.usedPercent]), [['5h', 40], ['week', 75]])
+  // 数组乱序仍按 unit/number 判 5h 与周，不按位置；unit 6/number 7 仍是周
+  const reordered = parseGlmQuota({ data: { limits: [
+    { type: 'TOKENS_LIMIT', unit: 6, number: 1, percentage: 15, nextResetTime: 200 },
+    { type: 'TOKENS_LIMIT', unit: 3, number: 5, percentage: 42 },
+  ] } })
+  assert.deepEqual(reordered.map((item) => [item.key, item.usedPercent]), [['week', 15], ['5h', 42]])
+  assert.deepEqual(parseGlmQuota({ data: { limits: [{ type: 'CREDIT_LIMIT', unit: 3, usage: 100, remaining: 30 }] } }).map((item) => item.usedPercent), [70])
+  assert.deepEqual(parseGlmQuota({ data: { limits: [{ type: 'CREDIT_LIMIT', unit: 3 }] } }), [])
 })
 
 test('GLM empty/malformed returns no windows', () => {
@@ -117,6 +139,70 @@ test('OpenRouter credits', () => {
   assert.equal(parsed.currency, 'USD')
   assert.equal(parsed.status, 'ok')
   assert.equal(parseOpenRouterCredits({ data: { total_credits: 50 } }), null)
+  // 透支余额保留负数，不钳 0（参考 CodexBar：DEPLETED 仍显示负数）
+  assert.equal(parseOpenRouterCredits({ data: { total_credits: 5, total_usage: 7.5 } }).amount, -2.5)
+})
+
+test('OpenRouter key：任意 key 可读的 key 级用量与 cap', () => {
+  const info = parseOpenRouterKey({ data: {
+    label: 'sk-or-v1-...', limit: 500, limit_remaining: 406.5, limit_reset: 'weekly',
+    usage: 420, usage_daily: 93.4, usage_weekly: 93.4, usage_monthly: 420,
+    is_management_key: true,
+  } })
+  assert.equal(info.limit, 500)
+  assert.equal(info.limitRemaining, 406.5)
+  assert.equal(info.limitReset, 'weekly')
+  assert.equal(info.usageMonthly, 420)
+  assert.equal(info.isManagementKey, true)
+  assert.equal(parseOpenRouterKey({ data: {} }), null)
+  assert.equal(parseOpenRouterKey(null), null)
+})
+
+test('OpenRouter 读 /key 与 /credits：普通 key 的 credits 403 不丢 /key 数据', async () => {
+  const seen = []
+  const restore = mockFetch(async (url, init) => {
+    seen.push({ url, auth: init?.headers?.authorization })
+    if (url.includes('/api/v1/key')) {
+      return { ok: true, status: 200, json: async () => ({ data: { limit: 500, limit_remaining: 406.5, limit_reset: 'weekly', usage_daily: 1.2, usage_monthly: 33 } }) }
+    }
+    return { ok: false, status: 403, json: async () => ({ error: 'forbidden' }) }
+  })
+  try {
+    const providers = await readProviders(ctxWith({ OPENROUTER_API_KEY: 'sk-primary' }), {})
+    const openrouter = providers.find((item) => item.id === 'openrouter')
+    assert.equal(openrouter.balance.status, 'unsupported')
+    assert.equal(openrouter.balance.amount, null)
+    assert.equal(openrouter.balance.keyLimit, 500)
+    assert.equal(openrouter.balance.keyRemaining, 406.5)
+    assert.equal(openrouter.balance.keyReset, 'weekly')
+    assert.equal(openrouter.balance.keyUsageMonthly, 33)
+    assert.equal(seen.find((item) => item.url.includes('/api/v1/key')).auth, 'Bearer sk-primary')
+    assert.equal(seen.find((item) => item.url.includes('/api/v1/credits')).auth, 'Bearer sk-primary')
+  } finally {
+    restore()
+  }
+})
+
+test('OpenRouter 管理 key：/credits 用管理 key，/key 仍用主 key；负余额保留', async () => {
+  const seen = []
+  const restore = mockFetch(async (url, init) => {
+    seen.push({ url, auth: init?.headers?.authorization })
+    if (url.includes('/api/v1/key')) {
+      return { ok: true, status: 200, json: async () => ({ data: { limit: 10, limit_remaining: 1, usage_monthly: 9 } }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ data: { total_credits: 5, total_usage: 7.5 } }) }
+  })
+  try {
+    const providers = await readProviders(ctxWith({ OPENROUTER_API_KEY: 'sk-primary', OPENROUTER_MANAGEMENT_API_KEY: 'sk-mgmt' }), {})
+    const openrouter = providers.find((item) => item.id === 'openrouter')
+    assert.equal(openrouter.balance.amount, -2.5)
+    assert.equal(openrouter.balance.keyLimit, 10)
+    assert.equal(openrouter.balance.keyUsageMonthly, 9)
+    assert.equal(seen.find((item) => item.url.includes('/api/v1/credits')).auth, 'Bearer sk-mgmt')
+    assert.equal(seen.find((item) => item.url.includes('/api/v1/key')).auth, 'Bearer sk-primary')
+  } finally {
+    restore()
+  }
 })
 
 function ctxWith(keys = {}) {
@@ -212,7 +298,29 @@ test('OpenCode 与 Command Code 解析窗口/credits', () => {
   })
   assert.deepEqual(command.windows.map((item) => [item.key, item.usedPercent]), [['5h', 96], ['week', 61]])
   assert.equal(command.balance.amount, 12.5)
-  assert.equal(command.balance.currency, 'CNY')
+  assert.equal(command.balance.currency, 'USD')
+})
+
+test('Command Code used/cap 窗口、credits 三池与 resetAt 秒/毫秒', () => {
+  const parsed = parseCommandCodeCredits({
+    data: {
+      credits: { monthlyCredits: 8.5, purchasedCredits: 2, freeCredits: 0.5, windowLimits: {
+        fiveHour: { used: 1, cap: 4, resetAt: 1780000000 },
+        weekly: { used: 2, cap: 10, resetAt: '2026-12-25T00:00:00Z' },
+      } },
+    },
+  })
+  assert.deepEqual(parsed.windows.map((item) => [item.key, item.usedPercent]), [['5h', 25], ['week', 20]])
+  assert.equal(parsed.windows[0].resetAt, 1_780_000_000_000)
+  assert.equal(parsed.windows[1].resetAt, Date.parse('2026-12-25T00:00:00Z'))
+  assert.equal(parsed.balance.amount, 11)
+  assert.equal(parsed.balance.currency, 'USD')
+  // 缺少 monthlyCredits 时不能按 0 处理成“额度耗尽”：余额至少由池子里的有效项组成
+  const missing = parseCommandCodeCredits({ data: { credits: { purchasedCredits: 3 } } })
+  assert.equal(missing.balance.amount, 3)
+  assert.equal(missing.balance.currency, 'USD')
+  const empty = parseCommandCodeCredits({ data: { credits: {} } })
+  assert.equal(empty.balance, null)
 })
 
 test('readProviders 接入 OpenCode 与 Command Code，并按源缓存', async () => {
@@ -237,7 +345,7 @@ test('readProviders 接入 OpenCode 与 Command Code，并按源缓存', async (
     const command = first.find((item) => item.id === 'command-code')
     assert.equal(opencode.currency, 'USD')
     assert.equal(opencode.windows[0].usedPercent, 12)
-    assert.equal(command.currency, 'CNY')
+    assert.equal(command.currency, 'USD')
     assert.equal(command.windows[0].usedPercent, 96)
     assert.equal(command.balance.amount, 12.5)
     assert.equal(urls.some((url) => url.includes('orgId=org-1')), true)

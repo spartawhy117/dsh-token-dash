@@ -7,6 +7,8 @@
 
 | 版本 | 日期 | 主要变更 |
 |---|---|---|
+| v3.19 | 2026-12-18 | 后端口径收口：OpenRouter key 附属字段与 `/credits` 401/403/解析失败语义、Command Code 币种与订阅视图边界、自定义 API 余额源与模块清单 |
+| v3.18 | 2026-12-18 | GLM v3 `CREDIT_LIMIT` 与 credit 已用算法；Command Code 改 USD、`windowLimits` used/cap 与 credits 三池；OpenRouter `/api/v1/key` 与可选 `OPENROUTER_MANAGEMENT_API_KEY`，余额不再钳 0 |
 | v3.17 | 2026-12-05 | 接入 MiniMax（9 家）：区域自动识别（双区域探测 + 进程内 pin + 手动覆盖）、`sk-api-` 按量余额、订阅卡区域徽标；`ProviderSnapshot` 新增只读 `region` / `regions` / `manualMiss`，prefs 新增 `providerRegion` |
 | v3.16 | 2026-11-23 | 选卡改为服务端归一化：`SummaryVM` 新增只读 `activeProviderId`，UI 据此选卡而不再自行比对名称；补充别名表归属约束 |
 | v3.15 | 2026-11-23 | 新增 §刷新链路与选卡口径：取数与探测解耦（stale-while-revalidate）、宿主调用 5s 超时、失败沿用旧快照标 `stale`、选卡三级回退；`ProviderSnapshot` / `SummaryVM` 新增只读 `stale` |
@@ -29,7 +31,7 @@
 | L1 估算 | 任意模型名可出价，或明确「未定价」并给出原因 |
 | L2 纠偏 | 形态与币种可声明，未定价可见、可补算 |
 
-**非目标**：不做厂商识别（不读 `baseURL` / 域名 / 宿主配置）；不承诺金额等于账单；不做通用 custom 数据源；不做 provider 插件化（不拆 per-provider 文件、不引入 DI）。
+**非目标**：不做厂商识别（官方 provider 不看 `baseURL` / 域名；DSH 自定义路由读取宿主配置仅为 Sub2API 余额探测，见 §第三方接入与扩展边界）；不承诺金额等于账单；不做通用 custom 数据源；不做 provider 插件化（不拆 per-provider 文件、不引入 DI）。
 
 **达成的判据**：① 要么出价（带置信度）要么明确未定价，不静默 ¥0；② 币种可一句话改对；③ 订阅不把套餐算成按量；④ 金额处处标为估算。
 
@@ -241,6 +243,10 @@ ProviderDescriptor（静态，providers.js）
 
 ProviderSnapshot（adapters → VM 的唯一 DTO）
   id / name / kind / mode / currency / status / balance / windows[] / error / quotaError / fetchedAt / stale?
+  balance? = { amount, status, currency, updatedAt } + 可选附属字段（见下）
+    OpenRouter：keyLimit / keyRemaining / keyReset / keyUsageMonthly / keyUsageDaily / keyUsageWeekly
+    Ollama：packageLeft / allowance / used / purchased / periodEnd（legacy 另有 legacy: true）
+    Kimi / 自定义 Sub2API：amount / status / currency；自定义源可带任意自有字段
   region? / regions? / regionSource? / manualMiss?（仅带区域能力的 provider；regionSource = manual / hint / default）
 
 SummaryVM（core → client 的唯一 DTO）
@@ -277,9 +283,12 @@ readProviders(ctx, prefs, cache)
 | 约束 | 定义 |
 |---|---|
 | 源表形状 | `{ id, kind, currency, legacy?, regions?, hint?, credential?, quota?, usage?, preflight? }`；静态区域源用顶层 `regions` / `hint`；MiniMax 例外在 `quota` 内声明 `regions` / `hint` / `keyKinds` / `paygo` |
-| 凭据 | 只支持 `bearer` 与 `oauth-reuse`；统一走宿主 `credentials.resolve`，不做 Cookie、不读本机文件 |
+| 凭据 | 只支持 `bearer` 与 `oauth-reuse`；统一走宿主 `credentials.resolve`，不做 Cookie、不读本机文件；自定义 API 余额源另有宿主 `settings` 的 baseURL / apiKeyEnv 例外，见下节 |
 | 窗口 | 长度 0–3，`key ∈ 5h/week/month/session`，`usedPercent ∈ [0,100]` |
 | 新增一家 | 源表 1 行 + `parse` + 1 份 fixture；有区域能力再加 `regions` / `hint` 与 `REGION_PROFILES` 一行 |
+| Command Code | 声明式源，币种 USD；`windowLimits`（顶层或 credits 内嵌）为 `{ used, cap, resetAt }`，`resetAt` 接受秒 / 毫秒 / ISO；`limited` 字段不参与判定；余额 = monthlyCredits + purchasedCredits + freeCredits（旧数字 / 对象形状兼容）；订阅卡当前只渲染窗口，不渲染 `balance` |
+| OpenRouter | legacy 源，并行 `GET /api/v1/key`（primary）与 `/api/v1/credits`（`OPENROUTER_MANAGEMENT_API_KEY` 优先，否则 primary）；key cap 与账户余额分开；`/key` 失败只丢明细（`_keyError`），`/credits` 失败只影响余额，401 记 `unconfigured`、403 记 `unsupported`、其余 `error`；负余额不钳 0 |
+| 余额附属字段 | `toSnapshot` 原样保留 `balance` 对象（含 `keyLimit` / `keyRemaining` / `keyUsageMonthly` 等），VM 经 `balance: info.balance` 透传，仅 UI 说明行 / API 卡读取；不参与任何金额聚合 |
 | 区域（静态） | `REGION_PROFILES[id][region] = { currency, quota[], balanceHost? }`；区域 = prefs → 凭据名 hint → `cn`；`pickKey` 优先取 hint 命中该区的凭据；切错区只会币种不对或鉴权失败，无自动换区 |
 | 区域（MiniMax 例外） | `quota.regions[regionId] = { currency, urls[], balanceUrl }`；`hint` 决定探测顺序与 Key 归属；pin 在进程内，鉴权失败即清 |
 | 鉴权失败分类 | GLM 恒 `200`：`body.code` 非 0/200 时 `401/403/1001 → auth`、其余 `business`；Kimi 用 HTTP `401/403`。都不得落成 `parse` |
@@ -295,7 +304,7 @@ readProviders(ctx, prefs, cache)
 
 **接入顺序**：① 先定形态（纯额度 / 纯按量 / 混合）；② 只做额度→只动 `PROVIDER_SOURCES`，只做计价→只动计价链；③ 两者都要 → 拆两个 feature。
 
-**自定义 API 余额源（例外）**：DSH 的 `llm-pi-ai` 自定义路由由适配器从宿主 `settings` 读取 `baseURL` / `apiKeyEnv`，经 `credentials` 取 Key，探测 Sub2API `GET /v1/usage`，只回填 `ProviderSnapshot.balance`；官方 9 家仍走原固定源。只认 USD 余额，非 Sub2API / 非 USD / 失效都静默降级；不读 profile 文件、不接 `/v1/usage/records`。
+**自定义 API 余额源（例外）**：DSH 的 `llm-pi-ai` 自定义路由由适配器从宿主 `settings` 读取 `baseURL` / `apiKeyEnv`，经 `credentials` 取 Key，探测 Sub2API `GET /v1/usage`，只回填 `ProviderSnapshot.balance`；官方 9 家仍走原固定源。只认 USD 余额，非 Sub2API / 非 USD / 失效都静默降级；不读 profile 文件、不接 `/v1/usage/records`。这也是「不读宿主配置」的唯一例外（实现见 `src/custom-balance.js`）。
 
 ## 路由与鉴权
 
@@ -318,6 +327,7 @@ src/
   core.js        纯聚合：buildSummary、addRecord、口径、排序、预算
   collect.js     事件采集：recordFromEvent / ingest / backfill
   adapters.js    供应商侦测 + toSnapshot 边界 + 事件日志映射
+  custom-balance.js 自定义 DSH API 的 Sub2API 余额探测（唯一读取宿主 settings 的例外）
   quota-sources.js 声明式源表、端点与解析
   providers.js   provider registry：别名/币种/默认模型/价格页
   catalog.js     价目归一 → CatalogEntry（预编译正则、去重）
@@ -327,6 +337,7 @@ src/
   backup.js      导出/导入（纯函数）
   store.js       持久化：daily/prefs 原子写、flusher
   diagnostics.js 日志器（JSONL、脱敏、轮转）
+  version.js     版本比较（本地包提示更新判定）
 locale/          zh.json / en.json
 scripts/e2e.mjs  端到端测试（Playwright）
 test/unit/       L1 单元测试
@@ -366,8 +377,8 @@ docs/            本目录
 ## 日志体系
 
 - **文件**：`$DSH_HOME/logs/dsh-token-dash/`，JSONL；每行带 `module` 与 `prefix: "[TD:<module>]"`，分类以 `module` 为准。
-- **模块**：`boot / slot / pricing / collect / vm / provider / update / diag / route / data` + `adapter.*`。
-- **事件**：`adapter.*` 的 `quota.ok / quota.fail / balance.* / detect.fail`；`provider.slow / cache.state / kind.stamp`；`route.forbidden`；`collect.usage.attr-fallback`（归属回退，带 `from`）。
+- **模块**：`boot / slot / pricing / collect / vm / provider / update / diag / route / data` + `adapter.*`（deepseek / glm / kimi / openrouter / qwen / opencode / commandcode / ollama / minimax / balance）。`adapter.balance` 只记自定义 Sub2API 余额探测（`probe` / `skip`）。
+- **事件**：`adapter.*` 的 `quota.ok / quota.fail / quota.parse / credits.ok / credits.error / balance.ok / balance.error / detect.fail`；`provider.slow / cache.state / kind.stamp`；`route.forbidden`；`collect.usage.attr-fallback`（归属回退，带 `from`）。
 - **错误分类**：`errorKind`（http / timeout / network / parse / **host-timeout**）+ `httpStatus`；`host-timeout` 指宿主服务调用超 5000ms。
 - **归因**：`provider.slow` 带 `slowest`；`vm build/usage` 带 `probe` 模式（`fresh` / `bootstrap` / `background`）。
 - **脱敏**：不记 Key / orgId / 对话内容 / 响应体。

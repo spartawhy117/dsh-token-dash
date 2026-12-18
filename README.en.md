@@ -60,10 +60,10 @@ Five of the nine providers expose subscription windows (GLM / Kimi / OpenCode Go
 | DeepSeek | DS account wallet / `DEEPSEEK_API_KEY` | API: balance, month-to-date spend, budget |
 | Zhipu GLM Coding | `ZAI_CODING_CN_API_KEY` (China) / `ZAI_API_KEY` (global) / `ZHIPU_API_KEY` / `GLM_API_KEY` | Subscription: 5h + weekly windows; card pill switches China / global |
 | Kimi Coding | `KIMI_API_KEY` / `KIMI_CODING_API_KEY`; optional `MOONSHOT_API_KEY` | Subscription: 5h + weekly/monthly windows; balance fallback; card pill switches China / global |
-| OpenRouter | `OPENROUTER_API_KEY` | API: credits (USD) |
+| OpenRouter | `OPENROUTER_API_KEY`; optional `OPENROUTER_MANAGEMENT_API_KEY` | API: credits (USD); the card caption shows the key's spend cap or monthly spend |
 | Qwen | `DASHSCOPE_API_KEY` (CNY) / `DASHSCOPE_INTL_API_KEY` (USD) / `QWEN_API_KEY` | API: local usage only; no balance; card pill switches China / global |
 | OpenCode Go | `OPENCODE_API_KEY` / `OPENCODE_GO_API_KEY` | Subscription: 5h / weekly / monthly windows (USD) |
-| Command Code | `COMMAND_CODE_API_KEY` + `COMMAND_CODE_ORG_ID` | Subscription: 5h + weekly windows, credits (CNY) |
+| Command Code | `COMMAND_CODE_API_KEY` + `COMMAND_CODE_ORG_ID` | Subscription: 5h + weekly windows (USD) |
 | Ollama Cloud | `OLLAMA_API_KEY` | API: plan + purchased credits (USD), 30-day channel usage |
 | MiniMax | `MINIMAX_CN_API_KEY` (China) / `MINIMAX_API_KEY` (global) | Subscription: 5h + weekly windows, region auto-detected; `sk-api-` keys show balance |
 | Any other provider | None | API: priced by model name; unpriced rows can be backfilled |
@@ -73,7 +73,9 @@ Five of the nine providers expose subscription windows (GLM / Kimi / OpenCode Go
 - For Ollama, use a custom OpenAI-compatible provider with route id `ollama`; OpenCode Go reuses `OPENCODE_API_KEY` once the LLM route is configured.
 - Region (China / global) is a two-segment pill in the card's top-right corner, stored in local settings so it survives restarts. GLM / Kimi / Qwen default from the key name (`ZAI_CODING_CN_API_KEY` → China, `ZAI_API_KEY` → global, `DASHSCOPE_INTL_API_KEY` → global); clicking the other segment switches, and picking the wrong one only changes the currency or fails the query. MiniMax is the exception: a single key is detected automatically, and the other segment is greyed out when only one region is available.
 - Subscription models count Tokens but not cost; the billing mode is fixed per key, and a failed balance query never resets today's ledger.
-- **Not covered**: no cookies, console scraping, host config or local login state.
+- **Not covered**: no cookies, console scraping or local login state; apart from the DSH custom-API route reading `baseURL` / `apiKeyEnv` above, no host config is read.
+- **OpenRouter key details**: `/api/v1/key` reports a key-level spend cap (not the account balance); `/api/v1/credits` needs a Management Key or an org-admin personal key, so a regular key's 403 hides only Credits while key details stay visible.
+- **Command Code credits**: the USD credits balance is parsed from the API (monthly / purchased / free pools) but is not shown on the subscription card yet; the card shows only the 5h / weekly windows.
 
 ## Billing & data sources
 

@@ -28,7 +28,7 @@ test('registry descriptors keep the nine-provider contract', () => {
   assert.equal(providerCurrency('openrouter'), 'USD')
   assert.equal(providerCurrency('qwen'), 'CNY')
   assert.equal(providerCurrency('opencode-go'), 'USD')
-  assert.equal(providerCurrency('command-code'), 'CNY')
+  assert.equal(providerCurrency('command-code'), 'USD')
   assert.equal(providerCurrency('ollama'), 'USD')
   assert.equal(providerCurrency('minimax'), 'CNY')
   assert.equal(canBeSubscription('zhipu'), true)

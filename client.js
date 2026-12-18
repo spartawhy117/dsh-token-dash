@@ -158,6 +158,7 @@ window.__ModuleLoader__.load({
       '套餐已用': 'Plan used', '购买余额': 'Purchased credits',
       '周期至 {time}': 'Cycle ends {time}', '限流中': 'Rate limited',
       '渠道用量 {value}': 'Channel usage {value}',
+      'Key 剩余 {left} / {cap}': 'Key left {left} / {cap}', 'Key 上限 {cap}': 'Key cap {cap}', 'Key 月消费 {value}': 'Key monthly spend {value}',
       '价目表为 CNY，该 provider 按 USD 结算；可用 priceOverrides 补 USD 单价': 'Price table is CNY while this provider bills in USD; add a USD priceOverrides entry',
       '总请求数': 'Total requests', '缓存命中率': 'Cache hit rate',
       '{n} 个币种': '{n} currencies', '范围内全部模型': 'All models in range',
@@ -1651,6 +1652,18 @@ window.__ModuleLoader__.load({
       if (provider.rateLimited === true) parts.push(tr('限流中'))
       const usageUsd = Number(provider.channel?.usageUsd)
       if (Number.isFinite(usageUsd)) parts.push(tr('渠道用量 {value}', { value: fmtMoney(usageUsd, provider.currency) }))
+      // OpenRouter 的 key 级预算（/api/v1/key）：不是账户余额，单独一段放在说明行
+      const keyLimit = Number(provider.balance?.keyLimit)
+      const keyRemaining = Number(provider.balance?.keyRemaining)
+      const keyMonthly = Number(provider.balance?.keyUsageMonthly)
+      if (Number.isFinite(keyLimit) && keyLimit > 0) {
+        const cap = fmtMoney(keyLimit, 'USD')
+        parts.push(Number.isFinite(keyRemaining)
+          ? tr('Key 剩余 {left} / {cap}', { left: fmtMoney(keyRemaining, 'USD'), cap })
+          : tr('Key 上限 {cap}', { cap }))
+      } else if (Number.isFinite(keyMonthly)) {
+        parts.push(tr('Key 月消费 {value}', { value: fmtMoney(keyMonthly, 'USD') }))
+      }
       return parts.join(' · ')
     }
 

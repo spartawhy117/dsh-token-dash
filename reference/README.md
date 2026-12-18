@@ -2,26 +2,22 @@
 
 仅用于本地研究 provider / 用量 / 计价实现，不参与构建，不提交源码。
 
-| 目录 | 仓库 | 重点 | 现状档案 |
+| 目录 | 仓库 | 重点 | 后端设计文档 |
 |---|---|---|---|
-| `third-party/dsh-spend` | `nonewind/dsh-spend` | `lib/knowledge.js`：provider / model 知识库与别名 | — |
-| `third-party/dsh-stats-panel` | `zhang-jiazhi/dsh-stats-panel` | `src/index.ts`：从 settings / profile patch 扫描 providers | — |
-| `third-party/dsh-ui-usage-billing` | `kenz1117/dsh-ui-usage-billing` | `src/aggregate.ts`：`message.source` 归属；`src/client/pricing.ts`：多供应商目录 | — |
-| `third-party/dsh-cost-dashboard` | `mike-lee0120/dsh-cost-dashboard` | 费用看板与多模型价格表 | — |
-| `third-party/dsh-token-usage-lao` | `LaoYueHanNi/dsh-token-usage` | `src/provider-label.ts`：provider 展示名与 route key 分离；`src/pricing.ts`：云价格表 + 历史价 | — |
-| `third-party/dsh-token-usage-leeman` | `LeemanCheung/dsh-token-usage` | 持久化用量记录与 provider 归属 | — |
-| `third-party/dsh-cockpit` | `Lxiayu/DshCockpit` | `src/cost.js` / `src/token-stats.js`：成本与用量看板 | — |
-| `third-party/dsh-quota-dashboard` | `InvisibleSirius/dsh-quota-dashboard` | `client.js`：pill 状态点 + 浮层开合动画与状态聚合；`index.js`：`PROVIDERS` 声明式注册表、balance/usage 两形状结果契约、错误文本脱敏 | `docs/reference/invisiblesirius-dsh-quota-dashboard.md` |
-| `third-party/dsh-quota` | `shy3130/dsh-quota` | `index.js`：源级缓存（成功 55s / 失败 10s）+ 在途合并、错误枚举、路由登录门；`client.js`：`visibilitychange` 轮询节律、`useProjection('modelSelection')` 跟随模型、≤520px 紧凑布局 | `docs/reference/shy3130-dsh-quota.md` |
-| `third-party/dsh-armory` | `2026heshao/dsh-armory` | **全局面板机制**：`main` + `sidebar.panellist` 同 key 注册 → 中栏整页；三入口并存；入口可见性三值枚举；CSS 别名层、零自选配色 | `docs/reference/2026heshao-dsh-armory.md` |
+| `third-party/dsh-ui-usage-billing` | `kenz1117/dsh-ui-usage-billing` | `src/aggregate.ts`：`message.source` 归属；`src/client/pricing.ts`：多供应商目录；订阅/余额一屏闭环 | [docs/reference/dsh-ui-usage-billing.md](docs/reference/dsh-ui-usage-billing.md) |
+| `third-party/dsh-token-usage-lao` | `LaoYueHanNi/dsh-token-usage` | `src/provider-label.ts`：provider 展示名与 route key 分离；`src/pricing.ts`：云价格表 + 历史价；Provider quota | [docs/reference/dsh-token-usage-lao.md](docs/reference/dsh-token-usage-lao.md) |
+| `third-party/codexbar` | `steipete/CodexBar` | 后端首选：119 家 provider 的凭据 → 端点 → 窗口 → 错误文档，额度/余额/pace/重置 | [docs/reference/codexbar.md](docs/reference/codexbar.md) |
+| `third-party/claudebar` | `tddworks/ClaudeBar` | 20+ provider 逐个文档：GLM / Kimi / OpenCode Go / Command Code / DeepSeek / OpenRouter / Alibaba | [docs/reference/claudebar.md](docs/reference/claudebar.md) |
+| `third-party/ai-usagebar` | `akitaonrails/ai-usagebar` | 30+ provider；`docs/vendor-endpoints.md` 标注 documented / undocumented 与风险；Windows 可运行 | [docs/reference/ai-usagebar.md](docs/reference/ai-usagebar.md) |
 
-- 「现状档案」列指向 `docs/reference/` 下的仓库现状描述（只写对方实现，不写我方改造）。
-- 可采纳项拆两份：`docs/checklist/active/ui-reference-checklist.md`（UI 形态与全量状态）、`docs/checklist/active/backend-capability-checklist.md`（宿主输出契约）。
-- 跨仓库专题调研：`docs/reference/multi-account-subscriptions.md`（多账号 / 多订阅展示，结论不采纳）。
+- 每份 `docs/reference/*.md` 是当前保留仓库的后端设计速览：结构图 / 凭据→请求→解析→缓存→降级链路 / 供应商矩阵 / 证据清单（只写对方实现，不写我方改造）。
+- 可采纳项见 `docs/checklist/archived/ui-reference-checklist.md`（UI 形态与全量状态）、`docs/checklist/archived/backend-capability-checklist.md`（宿主输出契约）。
+- `docs/reference/images/` 只留历史参考图，生成仓库的后端文档不依赖图片。
+- 已移除的本地 clone（不再列于上表）：`cc-switch`、`dsh-armory`、`dsh-cockpit`、`dsh-cost-dashboard`、`dsh-quota-dashboard`、`dsh-spend`、`dsh-stats-panel`、`dsh-token-usage-leeman`、`dsh-quota`、`openusage`、`claude-usage-tracker`、`pane`、`ccusage`、`claude-code-usage-monitor`。
 
 ## 截图索引（本地）
 
-`shy3130/dsh-quota` 的 README 自带 12 张实拍截图，随 clone 落在 `third-party/dsh-quota/docs/images/`，并已复制一份到 **`docs/reference/images/`**（已 gitignore，文件名统一为 `owner-repo--<名称>.png`，即 `shy3130-dsh-quota--`；下表的原名对应该副本去掉前缀后的部分）。`InvisibleSirius/dsh-quota-dashboard` 无任何截图，故目录内暂无 `invisiblesirius-dsh-quota-dashboard--` 文件：
+历史截图（本地、已 gitignore，来源 clone 已移除）在 `docs/reference/images/`，命名统一为 `owner-repo--<名称>.png`；下表为 `shy3130/dsh-quota` 的 12 张实拍图：
 
 | 文件 | 展示内容 | 看点 |
 |---|---|---|
@@ -38,9 +34,7 @@
 | `mobile-glm.png` | 手机端 GLM 面板 | 窄屏面板宽度与字号 |
 | `mobile-deepseek.png` | 手机端 DeepSeek 面板 | 窄屏下分段控件与数字折行 |
 
-`2026heshao/dsh-armory` 的 7 张 README 实拍图同样已复制到 `docs/reference/images/`，前缀 `2026heshao-dsh-armory--`（`mcp-overview` 是最能说明"整页面板"的一张）。
-
-- `InvisibleSirius/dsh-quota-dashboard` 的 README **没有任何截图**（仓库内也无 `docs/images/`），只能读代码与会话截图自行还原。
+- `2026heshao/dsh-armory` 的 7 张 README 实拍图已复制到 `docs/reference/images/`，前缀 `2026heshao-dsh-armory--`（本地 clone 已移除）。
 - 截图来自上游仓库，仅本地参考，不随本仓入库。
 
 源码目录已加入 `.gitignore`，需要重新拉取时：

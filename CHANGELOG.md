@@ -4,6 +4,26 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.7.1-local.1] - 2026-12-18
+
+> 本地构建，未发布
+
+### 中文
+
+#### 修改
+
+- GLM Coding 支持 v3 `CREDIT_LIMIT` 额度桶：按 `unit`/`number` 判 5h 与周窗口，credit 字段算已用比例，`percentage` 兜底；数组乱序不再把窗口串位。
+- Command Code 的 Credits 改为 USD；5h / 周窗口支持 `{ used, cap, resetAt }`（含源位于 `credits` 内的情况），账户余额合并 monthly / purchased / free 三池。
+- OpenRouter 增加 `/api/v1/key` 读取 Key 级用量与消费上限；可选 `OPENROUTER_MANAGEMENT_API_KEY` 用于 `/api/v1/credits`；普通 Key 的 Credits 403 只隐藏余额，不影响 Key 明细；透支余额保留为负数。
+
+### English
+
+#### Changes
+
+- GLM Coding now accepts v3 `CREDIT_LIMIT` buckets: 5h/weekly windows are classified by `unit`/`number`, usage comes from the credit fields with a `percentage` fallback, and reordered buckets no longer swap windows.
+- Command Code credits are now USD; 5h/weekly windows accept `{ used, cap, resetAt }` (including when nested under `credits`), and the balance sums the monthly, purchased, and free pools.
+- OpenRouter now reads `/api/v1/key` for key-level usage and its spend cap; optional `OPENROUTER_MANAGEMENT_API_KEY` is used for `/api/v1/credits`; a regular key's 403 hides only the balance while key details remain; overdrawn balances stay negative.
+
 ## [2.7.1] - 2026-12-15
 
 ### 中文

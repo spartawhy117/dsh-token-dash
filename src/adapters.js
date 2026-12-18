@@ -43,6 +43,7 @@ const KIMI_UA = 'KimiCLI/1.6'
 const KIMI_BALANCE = MOONSHOT_BALANCE_CN
 const REGION_IDS = ['cn', 'global']
 const OPENROUTER_CREDITS = 'https://openrouter.ai/api/v1/credits'
+const OPENROUTER_KEY = 'https://openrouter.ai/api/v1/key'
 
 export function clampPercent(value) {
   const n = Number(value)
@@ -50,20 +51,68 @@ export function clampPercent(value) {
   return Math.max(0, Math.min(100, n))
 }
 
+/** 可选数值：跳过 null / undefined / 空串，避免 Number(null) 变成 0。 */
+function optionalNumber(...values) {
+  for (const value of values) {
+    if (value === undefined || value === null || value === '') continue
+    const n = Number(value)
+    if (Number.isFinite(n)) return n
+  }
+  return null
+}
+
+/** GLM v3 CREDIT_LIMIT：优先按 credit 字段算已用份额，percentage 由调用方兜底。 */
+function glmCreditPercent(row) {
+  const total = optionalNumber(row?.usage)
+  if (total === null || total <= 0) return null
+  const remaining = optionalNumber(row?.remaining)
+  const current = optionalNumber(row?.currentValue, row?.current_value)
+  let used = null
+  if (remaining !== null) {
+    used = current === null ? total - remaining : Math.max(total - remaining, current)
+  } else if (current !== null) {
+    used = current
+  }
+  if (used === null) return null
+  return clampPercent((Math.max(0, Math.min(total, used)) / total) * 100)
+}
+
 export function parseGlmQuota(body) {
   const data = body?.data ?? body
   const rows = Array.isArray(data?.limits) ? data.limits : []
   const windows = []
+  const seen = new Set()
   for (const row of rows) {
-    if (String(row?.type ?? '').toUpperCase() !== 'TOKENS_LIMIT') continue
-    const unit = Number(row.unit)
-    const key = unit === 3 ? '5h' : unit === 6 ? 'week' : null
+    const kind = String(row?.type ?? '').toUpperCase()
+    if (kind !== 'TOKENS_LIMIT' && kind !== 'CREDIT_LIMIT') continue
+    const unit = optionalNumber(row.unit)
+    const count = optionalNumber(row.number)
+    const key = glmWindowKey(unit, count)
     if (key === null) continue
-    const percent = clampPercent(row.percentage)
+    if (seen.has(key)) continue
+    const percent = glmCreditPercent(row) ?? clampPercent(row.percentage)
     if (percent === null) continue
-    windows.push({ key, usedPercent: percent, resetAt: Number(row.nextResetTime) || undefined, source: 'official' })
+    const resetAt = optionalNumber(row.nextResetTime)
+    seen.add(key)
+    windows.push({ key, usedPercent: percent, ...(resetAt === null || resetAt <= 0 ? {} : { resetAt }), source: 'official' })
   }
   return windows
+}
+
+/** GLM window key：unit 3/4/5/1 的 length = number × 单位；unit 6 恒为周（6/7 也见过）。 */
+function glmWindowKey(unit, count) {
+  let minutes = null
+  if (unit !== null && count !== null && count > 0) {
+    if (unit === 3) minutes = count * 60
+    else if (unit === 1) minutes = count * 24 * 60
+    else if (unit === 5) minutes = count
+    else if (unit === 6) return 'week'
+  }
+  if (minutes !== null) {
+    if (minutes <= 360) return '5h'
+    return minutes <= 13 * 24 * 60 ? 'week' : null
+  }
+  return unit === 3 ? '5h' : unit === 6 ? 'week' : null
 }
 
 /** Kimi 单个窗口：官方线上报文是 snake_case，官方 schema 名是 camelCase，两套都接。 */
@@ -120,7 +169,31 @@ export function parseOpenRouterCredits(body) {
   const total = Number(data?.total_credits)
   const usage = Number(data?.total_usage)
   if (!Number.isFinite(total) || !Number.isFinite(usage)) return null
-  return { amount: Math.max(0, total - usage), currency: 'USD', status: 'ok', updatedAt: Date.now() }
+  return { amount: total - usage, currency: 'USD', status: 'ok', updatedAt: Date.now() }
+}
+
+/** OpenRouter `/api/v1/key`：任意 API key 可读的 key 级用量与上限（cap）。 */
+export function parseOpenRouterKey(body) {
+  const data = body?.data ?? body
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return null
+  const number = (value) => {
+    if (value === undefined || value === null || value === '') return null
+    const n = Number(value)
+    return Number.isFinite(n) ? n : null
+  }
+  const parsed = {
+    label: typeof data.label === 'string' ? data.label : null,
+    limit: number(data.limit),
+    limitRemaining: number(data.limit_remaining),
+    limitReset: typeof data.limit_reset === 'string' ? data.limit_reset : null,
+    usage: number(data.usage),
+    usageDaily: number(data.usage_daily),
+    usageWeekly: number(data.usage_weekly),
+    usageMonthly: number(data.usage_monthly),
+    isManagementKey: data.is_management_key === true,
+  }
+  const meaningful = ['limit', 'limitRemaining', 'usage', 'usageDaily', 'usageWeekly', 'usageMonthly']
+  return meaningful.some((field) => parsed[field] !== null) ? parsed : null
 }
 
 async function resolveCredential(ctx, credential) {
@@ -367,12 +440,52 @@ async function kimi(ctx, prefs) {
 async function openrouter(ctx) {
   const key = await resolveKey(ctx, ['OPENROUTER_API_KEY'])
   if (key === undefined) return null
-  try {
-    const body = await requestJson(OPENROUTER_CREDITS, { authorization: `Bearer ${key.value}` })
-    const balance = parseOpenRouterCredits(body)
-    return { id: 'openrouter', kind: 'api', currency: 'USD', balance: balance ?? { amount: null, status: 'error', currency: 'USD', updatedAt: Date.now(), _error: { kind: 'parse' } } }
-  } catch (error) {
-    return { id: 'openrouter', kind: 'api', currency: 'USD', _error: errorDetail(error), balance: { amount: null, status: 'error', currency: 'USD', updatedAt: Date.now() } }
+  const management = await resolveKey(ctx, ['OPENROUTER_MANAGEMENT_API_KEY'])
+  // /credits 需要 management key（或 org-admin personal key）；/key 任意 key 可读。
+  // 两路独立：普通 key 的 credits 403 不能让 /key 的有效数据一起丢失。
+  const [creditsResult, keyResult] = await Promise.allSettled([
+    requestJson(OPENROUTER_CREDITS, { authorization: `Bearer ${(management ?? key).value}` }),
+    requestJson(OPENROUTER_KEY, { authorization: `Bearer ${key.value}` }),
+  ])
+  const keyInfo = keyResult.status === 'fulfilled' ? parseOpenRouterKey(keyResult.value) : null
+  const keyExtras = keyInfo === null ? {} : {
+    ...(keyInfo.limit === null ? {} : { keyLimit: keyInfo.limit }),
+    ...(keyInfo.limitRemaining === null ? {} : { keyRemaining: keyInfo.limitRemaining }),
+    ...(keyInfo.limitReset === null ? {} : { keyReset: keyInfo.limitReset }),
+    ...(keyInfo.usageMonthly === null ? {} : { keyUsageMonthly: keyInfo.usageMonthly }),
+    ...(keyInfo.usageDaily === null ? {} : { keyUsageDaily: keyInfo.usageDaily }),
+    ...(keyInfo.usageWeekly === null ? {} : { keyUsageWeekly: keyInfo.usageWeekly }),
+  }
+  const keyError = keyResult.status === 'rejected' ? errorDetail(keyResult.reason) : null
+  const base = { id: 'openrouter', kind: 'api', currency: 'USD' }
+  const withKeyError = (entry) => (keyError === null ? entry : { ...entry, _keyError: keyError })
+  if (creditsResult.status === 'fulfilled') {
+    const balance = parseOpenRouterCredits(creditsResult.value)
+    if (balance !== null) return withKeyError({ ...base, balance: { ...balance, ...keyExtras } })
+    return withKeyError({
+      ...base,
+      balance: { amount: null, status: 'error', currency: 'USD', updatedAt: Date.now(), _error: { kind: 'parse' }, ...keyExtras },
+    })
+  }
+  const creditsDetail = errorDetail(creditsResult.reason)
+  if (keyInfo !== null) {
+    // credits 不可用但 /key 有效：保留 key 明细，只隐藏账户余额
+    return {
+      ...base,
+      balance: {
+        amount: null,
+        status: creditsDetail.status === 403 ? 'unsupported' : 'error',
+        currency: 'USD',
+        updatedAt: Date.now(),
+        _error: creditsDetail,
+        ...keyExtras,
+      },
+    }
+  }
+  return {
+    ...base,
+    _error: keyError ?? creditsDetail,
+    balance: { amount: null, status: 'error', currency: 'USD', updatedAt: Date.now() },
   }
 }
 

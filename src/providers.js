@@ -117,7 +117,7 @@ const PROVIDERS = {
   'command-code': {
     id: 'command-code',
     label: 'Command Code',
-    currency: 'CNY',
+    currency: 'USD',
     subscription: true,
     defaultModel: '-',
     prefixes: [],
