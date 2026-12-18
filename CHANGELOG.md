@@ -4,15 +4,14 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Each entry leads with its topic, then the change and its result; format follows [Keep a Changelog](https://keepachangelog.com/).
 
-## [2.8.0-local.1] - 2026-12-19
-
-> 本地构建，未发布
+## [2.8.1] - 2026-12-19
 
 ### 中文
 
 #### 修改
 
 - 侧栏订阅块「显示控制」浮层：去掉「内容」文字标签，内容筛选（全部 / 仅订阅 / 仅 API）与下方开关行同宽对齐；「全量看板」改为与主面板一致的蓝色小按钮，右对齐、去掉箭头。
+- README 支持速览：新增「订阅与 API 支持」两张表，在「页面预览」前快速列出能抓取订阅窗口的 5 家供应商，以及余额 / 用量抓取的 API 供应商。
 - 文档与截图：README 四个入口说明、设计文档、预览稿与中英文截图对齐当前界面。
 
 ### English
@@ -20,6 +19,7 @@ This file records the **new features** and **changes** of each release in Chines
 #### Changes
 
 - Sidebar subscription block "Display controls" popover: removed the visible "Content" label, and aligned the content filter (All / Subscriptions only / API only) to the same width as the switch rows below; the "Full dashboard" link is now the same compact blue button as in the main panel, right-aligned and without the arrow.
+- README support overview: two new tables under "Subscription & API support (at a glance)" before the preview section list the five providers with subscription windows and the API providers with balance / usage fetches.
 - Docs and screenshots: README entry descriptions, design docs, previews and zh/en screenshots updated to the current UI.
 
 ## [2.8.0] - 2026-12-19

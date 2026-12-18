@@ -43,6 +43,29 @@
 
 Providers without a key get no card. A failed query keeps the last value and marks it "Data may be stale", or shows "Query failed" when there is none; rate-limited cards keep their last values with a "Rate limited" note.
 
+## Subscription & API support (at a glance)
+
+**Subscription quotas**
+
+| Provider | Windows fetched |
+|---|---|
+| GLM Coding | 5h + weekly |
+| Kimi Coding | 5h + weekly / monthly |
+| OpenCode Go | 5h / weekly / monthly |
+| Command Code | 5h + weekly |
+| MiniMax | 5h + weekly |
+
+**API balance & usage**
+
+| Provider | What is fetched |
+|---|---|
+| DeepSeek | Balance, month-to-date spend |
+| OpenRouter | Credits (USD), key-level spend cap |
+| Qwen | No balance (local usage only) |
+| Ollama Cloud | Plan + purchased credits, 30-day channel usage |
+
+Other providers still get local usage/cost accounting but no balance lookup; DSH custom APIs can read a Sub2API USD balance automatically.
+
 ## Preview
 
 <p align="center">

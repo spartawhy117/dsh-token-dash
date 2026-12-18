@@ -43,6 +43,29 @@
 
 未配置的供应商不出卡；查询失败时保留上一次结果并标「数据待更新」，没有旧数据则显示「查询失败」；限流时保留数值并标「限流中」。
 
+## 订阅与 API 支持（速览）
+
+**订阅配额**
+
+| 供应商 | 抓取到的窗口 |
+|---|---|
+| GLM Coding | 5h + 周 |
+| Kimi Coding | 5h + 周 / 月 |
+| OpenCode Go | 5h / 周 / 月 |
+| Command Code | 5h + 周 |
+| MiniMax | 5h + 周 |
+
+**API 余额与用量**
+
+| 供应商 | 抓取内容 |
+|---|---|
+| DeepSeek | 余额、本月已花 |
+| OpenRouter | Credits（USD）、Key 级消费上限 |
+| Qwen | 无余额（仅本地用量） |
+| Ollama Cloud | 套餐剩余、购买余额、30 天渠道用量 |
+
+其余 provider 仍可按本地用量记账，但不抓余额；DSH 自定义 API 可自动读取 Sub2API 的 USD 余额。
+
 ## 页面预览
 
 <p align="center">
