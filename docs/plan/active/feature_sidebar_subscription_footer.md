@@ -1,8 +1,8 @@
 # 侧栏底部订阅额度入口（P4）
 
-> 状态：待归档（v1 / v2 已交付并随 `2.7.1-local.2`–`.6` 打包；Issue #1 统一刷新节奏 / 启动全量刷新 / VM 单一来源 / 三次失败才报错已修复并经桌面端重启复核，已并入 **2.8.0**，待发布）<br>
+> 状态：待归档（v1 / v2 已交付并随 `2.7.1-local.2`–`.6` 打包；Issue #1 统一刷新节奏 / 启动全量刷新 / VM 单一来源 / 三次失败才报错已修复并经桌面端重启复核，随 **2.8.0** 正式发布）<br>
 > 创建时间：2026-12-18<br>
-> 更新时间：2026-12-19（Issue #1 已修复并收口为压缩卡；已并入 `2.8.0` 正式块、待发布；补记 local.4 名称右对齐、local.5 删除常驻滑杆图标、local.6 余额按量行判定）<br>
+> 更新时间：2026-12-19（Issue #1 已修复并收口为压缩卡；随 `2.8.0` 正式发布；补记 local.4 名称右对齐、local.5 删除常驻滑杆图标、local.6 余额按量行判定）<br>
 > 关联逻辑根：`dsh-token-dash`（`client.js` / `package.json` / `locale/` / `src/store.js` / `src/core.js` / `index.js`）<br>
 > 关联资料：[`ui-design.md`](../../ui-design.md) §6、[`design.md`](../../design.md)、预览模板 `tools/preview/templates/sidebar-sub-footer.html`、v2 探索稿 `tools/preview/drafts/sidebar-sub-footer-v2.html` 与 `tools/preview/drafts/p3-settings-display.html`
 
@@ -206,7 +206,7 @@ flowchart TD
 | 快修 | — | `client.js` `styles.subFootGroup` / `subFootEmpty` `marginLeft: auto`（local.4）；删 `subFootHint` 与图标、内边距对称 `6px 9px 4px`（local.5）；`SubscriptionFooterApiRow` 余额 `balance === null ? null : 渲染`（local.6） | 单测 / e2e 同步；本地包 `2.7.1-local.4`–`.6` |
 | Issue #1 | — | `client.js` 模块级 `vmStore`（唯一 timer = `prefs.refreshMs`、失败计数、prefs 合成、`useSyncExternalStore`）+ P1 / P2 / P3 / P4 / SettingsRows 接入；`index.js` 探测节奏（`probeDelayUntil` / `probeDue` / `probeStartedAt`、到期同步 await、`/usage` 不探测、启动全量刷新 + `startup.refresh`）；`src/adapters.js` `force`；`locale/*.json` + EN「数据获取失败」；`test/unit/client-store.test.mjs`、`host-probe.test.mjs`、adapters / client 单测与 `scripts/e2e.mjs` 改写；`docs/design.md`、`docs/ui-design.md`、`README*` 同步 | 统一取数、启动全量刷新、打开入口零请求、连续 3 次失败才报错；本地包 `2.7.1-local.7` |
 
-验证：v1 `npm test` 259（258 pass / 1 skip）；v2 `npm test` 273（272 pass / 1 skip / 0 fail）；Issue #1：`npm test` 291 全通过（290 pass / 1 skip，2.8.0 发布前复跑 291 pass / 0 fail）+ `npm run e2e` 全绿；桌面端 2.7.1-local.7 重启后日志无错误、`startup.refresh` 一次、之后每 60s `probe=refreshed`。Issue #1 已并入 **`2.8.0`** 正式块（含 `2.7.1-local.1`–`.7`），待发布。
+验证：v1 `npm test` 259（258 pass / 1 skip）；v2 `npm test` 273（272 pass / 1 skip / 0 fail）；Issue #1：`npm test` 291 全通过（290 pass / 1 skip，2.8.0 发布前复跑 291 pass / 0 fail）+ `npm run e2e` 全绿；桌面端 2.7.1-local.7 重启后日志无错误、`startup.refresh` 一次、之后每 60s `probe=refreshed`。Issue #1 随 **`2.8.0`** 正式发布（含 `2.7.1-local.1`–`.7`；npm latest 2.8.0，Release v2.8.0）。
 
 ### 3.1 施工阶段（已执行）
 
@@ -246,7 +246,7 @@ S0 预览评审（G2 / 紧凑规格 / 内容模式 / 三家缩写拍板）→ S1
 | 现有 P1 / P2 / P3 回归 | BND-02 / BND-07 | `npm test` + `npm run e2e` | ✅ 273 例（272 pass / 1 skip / 0 fail）；e2e 全绿 |
 | Issue #1：唯一刷新节奏 / 启动全量刷新 / 打开入口零请求 / 连续 3 次失败才报错 | Issue #1 §9.6 | `npm test` + `npm run e2e` + 桌面端日志 | ✅ 291 例 0 fail；e2e 断言启动 1×summary + 4×usage + 1×prefs、打开面板 / 看板 / 浮层、切 range、保存 prefs 不新增数据请求、连续 2 次保留旧数据 / 第 3 次显示「数据获取失败」、成功恢复、P3 手动刷新 1×summary + 4×usage、rescan 后刷新；2026-12-19 重启日志 `startup.refresh` 1 次、60s `refreshed`、无 error |
 
-> v2 已按 `2.7.1-local.3` 打包并安装；`local.4`–`.6` 为快修；**Issue #1 已修复并收录进 `2.8.0` 正式块（待发布）**。
+> v2 已按 `2.7.1-local.3` 打包并安装；`local.4`–`.6` 为快修；**Issue #1 已修复并随 `2.8.0` 正式发布**。
 
 ## 八、决策记录
 
