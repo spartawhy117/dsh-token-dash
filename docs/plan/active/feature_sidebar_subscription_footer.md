@@ -1,8 +1,8 @@
 # 侧栏底部订阅额度入口（P4）
 
-> 状态：待验证（2.8.0 已发布；Issue #2 / #3 修复完成并随本地包 `2.8.0-local.1` 安装到 desktop，自动断言通过，待用户目视复核）<br>
+> 状态：已发布（Issue #2 / #3 随 `2.8.1` 正式发布，tag `v2.8.1`；自动断言已通过，待用户目视复核）<br>
 > 创建时间：2026-12-18<br>
-> 更新时间：2026-12-19（压缩 v1 / v2 / Issue #1 已完成内容；实施并验证 Issue #2 浮层内容行对齐、Issue #3 全量看板按钮；本地包 `2.8.0-local.1` 打包并安装）<br>
+> 更新时间：2026-12-19（压缩 v1 / v2 / Issue #1 已完成内容；Issue #2 / #3 修复并随 `2.8.1` 正式发布；本地包 `2.8.0-local.1` 打包并安装）<br>
 > 关联逻辑根：`dsh-token-dash`（`client.js` / `package.json` / `locale/` / `src/store.js` / `src/core.js` / `index.js`）<br>
 > 关联资料：[`ui-design.md`](../../ui-design.md) §6、[`design.md`](../../design.md)、预览模板 `tools/preview/templates/sidebar-sub-footer.html`、v2 探索稿 `tools/preview/drafts/sidebar-sub-footer-v2.html` 与 `tools/preview/drafts/p3-settings-display.html`
 
@@ -173,7 +173,7 @@ flowchart TD
 | Issue #1 · 数据与宿主 | 修改 | `client.js` 模块级 `vmStore` + P1 / P2 / P3 / P4 / SettingsRows；`index.js` 探测节奏；`src/adapters.js` `force`；`locale/*.json` + EN | 唯一 timer = `prefs.refreshMs`；启动全量刷新；打开入口 / 切 range / 保存 prefs 不再取数；prefs 本地合成；按源连续 3 次失败才报错；本地包 `2.7.1-local.7`，随 **2.8.0** 发布 |
 | Issue #1 · 测试与文档 | 测试 / 文档 | `test/unit/client-store.test.mjs`、`host-probe.test.mjs`、adapters / client 单测与 `scripts/e2e.mjs` 改写；`docs/design.md`、`docs/ui-design.md`、`README*` | 291 例 0 fail；e2e 全绿；发布记录回写 |
 
-验证：v1 `npm test` 259（258 pass / 1 skip）；v2 273（272 pass / 1 skip / 0 fail）；Issue #1 291 例 0 fail + `npm run e2e` 全绿；桌面端 `2.7.1-local.7` 重启日志无 error。Issue #1 随 **2.8.0** 发布（tag `v2.8.0`，commit `80bb8f5`）。Issue #2 / #3 `npm test` 291 例（290 pass / 1 skip）、`npm run e2e` 全绿；本地包 `2.8.0-local.1` 已安装到 desktop。
+验证：v1 `npm test` 259（258 pass / 1 skip）；v2 273（272 pass / 1 skip / 0 fail）；Issue #1 291 例 0 fail + `npm run e2e` 全绿；桌面端 `2.7.1-local.7` 重启日志无 error。Issue #1 随 **2.8.0** 发布（tag `v2.8.0`，commit `80bb8f5`）。Issue #2 / #3 曾通过 `npm test` 291 例（290 pass / 1 skip）与 `npm run e2e`；本地包 `2.8.0-local.1` 已安装到 desktop；本轮用户明确不重跑测试，随 `2.8.1` 正式发布（tag `v2.8.1`）。
 
 ## 四、不改动 / 边界
 
@@ -227,7 +227,7 @@ flowchart TD
 ## 九、自测反馈台
 
 - 已拍板（2026-12-18）：可点击提示取 G2（local.5 已删图标）；订阅行紧凑化 + 自适应换行；浮层内容三选一（选中段用 P2 浅蓝），不做 P3 卡片级开关；只缩写三家（OC / CC / OR）。
- - 已拍板（2026-12-19）：Issue #1 方案确认并实施（唯一节奏 `prefs.refreshMs`、启动全量刷新、VM 单一来源、失败保留上次数据且连续 3 次才报错）。Issue #2 / #3 按方案 A 实施并通过验证。
+ - 已拍板（2026-12-19）：Issue #1 方案确认并实施（唯一节奏 `prefs.refreshMs`、启动全量刷新、VM 单一来源、失败保留上次数据且连续 3 次才报错）。Issue #2 / #3 按方案 A 实施并通过验证，随 `2.8.1` 正式发布。
 
 ### Issue #1 [已修复] 2026-12-18 刷新节奏分散、打开入口各自取数，未按设置间隔与 VM 单一来源
 
