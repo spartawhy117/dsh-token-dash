@@ -391,42 +391,6 @@ docs/            本目录
 - **归因**：`provider.slow` 带 `slowest`；`vm build/usage` 带 `probe` 模式（`fresh` / `bootstrap` / `refreshed`，`/usage` 为 `fresh` 或冷启动 `bootstrap`）；启动探测记 `provider.startup.refresh`。
 - **脱敏**：不记 Key / orgId / 对话内容 / 响应体。
 
-## CI 与 CD：验证和发布分开
-
-本地和 GitHub Actions 共用 `package.json` 的脚本，不共用测试结果。本地提交前按改动范围跑单测，涉及 UI 或宿主时加集成测试；纯文档可跳过本地验证。远程从检出的提交重新验证，避免遗漏未提交文件或依赖本机环境。
-
-```mermaid
-flowchart LR
-  A[PR 或推送 main] --> B[Node 24 单测和包内容校验]
-  C[手动 CI] --> D[完整验证]
-  E[手动发布干跑或推送版本 tag] --> F[版本检查] --> D
-  D --> G{入口及结果}
-  G -->|失败或仅手动 CI| H[只报告结果]
-  G -->|发布验证通过| I[生成包与发布说明]
-  I -->|仅正式 tag| J[npm 与 GitHub Release]
-  K[夜间巡检] --> L[最新宿主集成和依赖审计]
-```
-
-日常 `ci-gate` 在同一台 Ubuntu 上运行，不安装项目依赖。它校验临时 tarball，但不会留下可供发布的候选包。涉及 UI 或宿主时，维护者还应在合并前对待合并版本手动运行完整 CI。完整验证在日常检查之外增加 Node 20 单测和固定版 DSH 的 Windows 浏览器集成；夜间改用最新宿主，独立报告兼容性变化。
-
-```mermaid
-sequenceDiagram
-  participant M as 维护者
-  participant R as 发布流程
-  participant V as 完整验证
-  participant P as npm 与 GitHub
-  M->>R: 本地验收后推送版本 tag，或手动干跑
-  R->>V: 版本检查通过后验证同一提交
-  V-->>R: 返回全部必跑项结果
-  opt 全部成功且为正式 tag 推送
-    R->>P: 发布 npm 包并创建 Release
-    P-->>R: 返回发布状态
-  end
-  R-->>M: 报告验证、干跑或发布结果
-```
-
-合并 PR 和定时巡检都不创建 tag。维护者决定版本，按[发布规程](release.md)完成本地验收并推送对应 tag；只有发布任务持有写入权限。入口、命令及故障定位见 [CI 与 CD 操作指南](ci.md)。
-
 ## 关键设计决策（摘要）
 
 1. **严格本月口径**：费用/用量/预算按当月；「配置即可见」兜底（无消耗时补默认模型行）。
