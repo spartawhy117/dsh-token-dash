@@ -7,6 +7,7 @@
 
 | 版本 | 日期 | 主要变更 |
 |---|---|---|
+| v3.22 | 2026-12-21 | 路由准入适配 DSH 0.3.x（Issue #5）：宿主认证通过后传入 `peer` 的请求直接放行，远程入口（tailnet / 反向代理 / PWA）不再 403；无 `peer` 的宿主保留原回环判定 |
 | v3.21 | 2026-12-18 | 统一取数与刷新节奏（Issue #1）：P1–P4 共用客户端 `vmStore`，唯一 timer = `prefs.refreshMs`，打开入口 / 切 range / 保存 prefs 不再发数据请求；宿主按 `refreshMs` 到期同步 force 探测 + 启动全量刷新（`startup.refresh`），`/usage` 不触发探测；按源连续失败 3 次才显示「数据获取失败」；prefs 保存后本地合成 summary 即时生效 |
 | v3.20 | 2026-12-18 | P4 v2 续作：P4 由纯展示改为可点击触发器 + 「显示控制」浮层（内容分段 / 开关 / 全量看板跳转），新增 API 行（今日 + 余额）、订阅行紧凑规格（环 10/1.5）与三家缩写码（OC / CC / OR）、高度守卫；prefs 新增 `showPill` / `showSidebarQuota` / `sidebarQuotaMode`，P3 设置胶囊新增「显示」行；P1 与 P4 共享一次 `/summary` 请求 |
 | v3.19 | 2026-12-18 | 后端口径收口：OpenRouter key 附属字段与 `/credits` 401/403/解析失败语义、Command Code 币种与订阅视图边界、自定义 API 余额源与模块清单 |
@@ -317,7 +318,7 @@ readProviders(ctx, prefs, cache)
 | 项 | 规则 |
 |---|---|
 | 挂载 | `webServer.register({ kind:'prefix', path:'/token-dash/api' })` |
-| 鉴权 | 回环放行；非回环走 `connection.requestRejection` 或校验 `remoteAddress + host + origin`，失败 403 |
+| 鉴权 | DSH 0.3.x：路由默认 `required`，宿主认证通过后作为 handler 第三参传入的 `peer` 直接放行；无 `peer` 时及 0.2.x 宿主回退旧判定：回环放行，非回环走 `connection.requestRejection` 或校验 `remoteAddress + host + origin`，失败 403 |
 | 脱敏 | 错误响应只返回 `reason`，不含上游 body / Key |
 | `/usage` DTO | `{ range, startAt, endAt, totals, total, models, series, grain }`；订阅行额外带 `estimatedCost` / `estimatedPriced` |
 | `/update` | `{ current, latest, hasUpdate, published, source }`；`?refresh=1` 跳过 5min 缓存 |

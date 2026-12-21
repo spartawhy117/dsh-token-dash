@@ -4,6 +4,20 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Each entry leads with its topic, then the change and its result; format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.8.2] - 2026-12-21
+
+### 中文
+
+#### 修改
+
+- 远程入口访问：通过 DSH 远程入口（tailnet 域名 / 反向代理 / PWA）打开看板时，已通过宿主登录的请求不再被误判为 403，输入框 Pill、浮层、看板与侧栏额度块恢复正常取数；本机访问与旧版宿主行为不变。
+
+### English
+
+#### Changes
+
+- Remote entry access: requests already authenticated by the host through DSH's remote entry (tailnet hostname / reverse proxy / PWA) are no longer rejected with 403, so the composer Pill, panel, dashboard and sidebar quota block load data again; local access and older hosts keep their previous behavior.
+
 ## [2.8.1] - 2026-12-19
 
 ### 中文
