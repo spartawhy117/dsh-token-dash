@@ -1,0 +1,50 @@
+# 可复用的 Windows 集成作业：安装依赖、Chromium 与指定版本 DSH 宿主后跑集成测试。
+# 由 ci.yml 完整验证（固定宿主）与 nightly.yml（latest 宿主）共同调用，宿主版本必填。
+name: integration
+
+on:
+  workflow_call:
+    inputs:
+      dsh_version:
+        description: 'DSH host version or dist-tag (e.g. 0.3.0-rc.4, latest)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: Integration (Windows, DSH)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium
+      - name: Install DSH host
+        shell: pwsh
+        env:
+          DSH_VERSION: ${{ inputs.dsh_version }}
+          DSH_HOST_DIR: ${{ runner.temp }}/dsh-host
+        run: node scripts/install-host.mjs "$env:DSH_VERSION" "$env:DSH_HOST_DIR"
+      - name: Integration tests
+        env:
+          DSH_CLI_JS: ${{ runner.temp }}/dsh-host/node_modules/@deepseek-ai/dsh/lib/bin.js
+        run: npm run test:integration
+      - name: Upload integration diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-diagnostics
+          path: .tmp/integration
+          if-no-files-found: ignore
+          retention-days: 7

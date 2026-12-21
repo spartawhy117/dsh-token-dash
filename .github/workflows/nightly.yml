@@ -1,4 +1,4 @@
-# 每日 / 手动：用最新 DSH 宿主跑同一套 ci.yml（单测 + pack + Windows 集成测试），外加依赖审计。
+# 每日 / 手动：用最新 DSH 宿主跑共享的 Windows 集成流程，外加依赖审计。
 # 只做漂移检测，不阻塞 PR 与发布。
 name: nightly
 
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   host-latest:
-    uses: ./.github/workflows/ci.yml
+    uses: ./.github/workflows/integration.yml
     with:
       dsh_version: latest
 

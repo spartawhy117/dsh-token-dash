@@ -1,5 +1,5 @@
-# PR / 手动 / 发布复用：L1 单测（Node 20 与 24）+ tarball 内容校验 + 集成测试。
-# 集成测试用 npm 版 DSH 宿主（固定版本）在 windows-latest 上运行；PR 与 main 都跑全量。
+# 日常 / 手动 / 发布复用：日常只运行 Ubuntu 的 ci-gate（Node 24 单测与包内容校验）。
+# 手动 CI 与发布请求完整验证，额外运行 Node 20 单测与 Windows 集成测试（固定 DSH 宿主）。
 name: ci
 
 on:
@@ -9,11 +9,11 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
-      dsh_version:
-        description: 'DSH host version or dist-tag (e.g. 0.3.0-rc.4, latest)'
+      full:
+        description: 'Run full verification (Node 20 + Windows integration in addition to the daily checks)'
         required: false
-        default: '0.3.0-rc.4'
-        type: string
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -24,82 +24,57 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  unit:
-    name: Node ${{ matrix.node }}
+  gate:
+    name: ci-gate
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [20, 24]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ matrix.node }}
-      # test/unit 只 import node: 内置模块与仓库相对路径，不需要 node_modules。
-      - name: Unit tests
-        run: npm test
-
-  pack:
-    name: Pack contents
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # test/unit 与 check:pack 只需要 Node 内置模块与仓库相对路径，不安装依赖。
+      - name: Unit tests (Node 24)
+        run: npm test
       # 实际 npm pack 出 tarball（落在系统临时目录）并按发布契约校验内容。
       - name: Verify tarball contents
         run: npm run check:pack
 
-  integration:
-    name: Integration (Windows, DSH)
-    runs-on: windows-latest
-    timeout-minutes: 30
+  compatibility:
+    name: Node 20
+    if: github.event_name == 'workflow_dispatch' || inputs.full
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          run_install: false
       - uses: actions/setup-node@v7
         with:
-          node-version: 24.22.3
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install chromium
-      - name: Install fixed DSH host
-        run: node scripts/install-host.mjs "${{ inputs.dsh_version || '0.3.0-rc.4' }}" "${{ runner.temp }}/dsh-host"
-      - name: Integration tests
-        env:
-          DSH_CLI_JS: ${{ runner.temp }}/dsh-host/node_modules/@deepseek-ai/dsh/lib/bin.js
-        run: npm run test:integration
-      - name: Upload integration diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: integration-diagnostics
-          path: .tmp/integration
-          if-no-files-found: ignore
-          retention-days: 7
+          node-version: 20
+      - name: Unit tests (Node 20)
+        run: npm test
 
-  gate:
-    name: ci-gate
-    if: always()
-    needs: [unit, pack, integration]
+  integration:
+    name: Integration (Windows, DSH)
+    if: github.event_name == 'workflow_dispatch' || inputs.full
+    uses: ./.github/workflows/integration.yml
+    with:
+      dsh_version: '0.3.0-rc.4'
+
+  full-gate:
+    name: full-gate
+    if: always() && (github.event_name == 'workflow_dispatch' || inputs.full)
+    needs: [gate, compatibility, integration]
     runs-on: ubuntu-latest
-    permissions: {}
+    timeout-minutes: 5
     steps:
-      - name: Require every job to pass or be skipped
+      - name: Require gate, Node 20 and integration to pass
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          GATE: ${{ needs.gate.result }}
+          COMPATIBILITY: ${{ needs.compatibility.result }}
+          INTEGRATION: ${{ needs.integration.result }}
         run: |
-          echo "Upstream results: $RESULTS"
-          for r in $RESULTS; do
-            case "$r" in
-              success|skipped) ;;
-              *) echo "::error::a required job ended as '$r'"; exit 1 ;;
-            esac
-          done
+          echo "gate=$GATE compatibility=$COMPATIBILITY integration=$INTEGRATION"
+          if [ "$GATE" != "success" ] || [ "$COMPATIBILITY" != "success" ] || [ "$INTEGRATION" != "success" ]; then
+            echo "::error::full verification requires gate, compatibility and integration to all succeed"
+            exit 1
+          fi

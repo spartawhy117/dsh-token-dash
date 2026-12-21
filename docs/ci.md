@@ -1,14 +1,18 @@
-# CI 与测试
+# CI 与 CD 操作指南
 
-本仓的持续集成由 GitHub Actions 执行。规则：PR 与 `main` 跑同一套完整检查（单测、打包校验、集成测试）；发布只由 tag 触发，不复用本地测试结果。
+本地和远程运行相同脚本，各自判断结果。`git commit` 不触发 GitHub Actions；每次推送 `main` 都检查最新提交，合并 PR 不会自动升版或创建 tag。
 
 ## 触发与检查
 
-| 触发 | 工作流 | 检查 / 行为 |
-|---|---|---|
-| `pull_request`、`push: main`、`workflow_dispatch` | `.github/workflows/ci.yml` | `unit`（Node 20、24 各跑 `npm test`）、`pack`（`npm run check:pack`）、`integration`（`windows-latest`，固定版 DSH 宿主 + Playwright Chromium，`npm run test:integration`）、`gate`（`ci-gate`：上游全部成功或跳过才通过） |
-| `push` tag `v*`；`workflow_dispatch` | `.github/workflows/publish.yml`（workflow 名 `release`） | `guard`（tag 与 `package.json` 版本一致，非 `-local`）→ `verify`（复用 `ci.yml`）→ `prepare`（pack + 按版本提取 Release notes + artifact）→ `publish`（仅 push tag：npm Trusted Publishing + GitHub Release，已存在则跳过）。手动触发停在 `prepare`，只干跑 |
-| 每日 03:00（北京时间）+ `workflow_dispatch` | `.github/workflows/nightly.yml` | 用 `latest` DSH 宿主复用 `ci.yml` + `pnpm audit --audit-level=high`；失败只告警，不阻塞发布 |
+| 入口 | 实际执行 |
+|---|---|
+| PR、push main（含纯文档） | `ci.yml` 的 `ci-gate`：Ubuntu、Node 24，依次执行 `npm test`、`npm run check:pack`。其他作业可能显示 skipped，不启动 Windows。 |
+| Actions → ci → Run workflow | 选择要验证的分支，除快速检查外运行 Node 20 单测、固定版 DSH 的 Windows 集成。涉及 UI 或宿主时合并前补跑，核对提交 SHA。 |
+| Actions → release → Run workflow | 校验版本、完整验证、生成包和说明，停在 `prepare`。不向 npm 或 GitHub 发布。 |
+| 推送 `v*` tag | `publish.yml` 检查版本匹配且非 local，完整验证通过后准备资产并发布。详见[发布规程](release.md)。 |
+| 每日北京时间 03:00 或手动 nightly | `nightly.yml` 调用 `integration.yml` 测 latest 宿主，并行执行 `pnpm audit --audit-level=high`。结果独立，不阻塞发布。 |
+
+完整验证要求三项全部成功，不能只看快速检查。集成作业共享 `integration.yml`，在 Windows 上安装锁定的项目依赖、Chromium 和指定宿主。
 
 - `ci.yml` 的并发：PR 同号新运行取消旧运行；`main` / 手动 / 被调用运行每次独立、不取消。
 - PR / 普通 job 只有 `contents: read`；`publish` job 单独声明 `contents: write` 与 `id-token: write`。
@@ -30,7 +34,7 @@ npm run pack                # 仅本地打包/发布流程使用，生成 build/
 - 默认：本机桌面版 DSH（`LOCALAPPDATA\Programs\DeepSeek Harness`，可用 `DSH_APP_ROOT` 指定）。
 - npm 宿主（CI 使用）：`DSH_CLI_JS=<dir>/node_modules/@deepseek-ai/dsh/lib/bin.js`，直接由当前 Node 启动，无需桌面安装。
 - 安装固定版宿主：`node scripts/install-host.mjs 0.3.0-rc.4 <空目录>`（也可传 `latest`；脚本解析精确版本、校验安装版本）。
-- CI 使用 Node 24.22.3 + `@deepseek-ai/dsh@0.3.0-rc.4`（`ci.yml` 的 `workflow_call.inputs.dsh_version` 默认值）。升级固定版只改该默认值。
+- CI 使用 Node 24.22.3 + `@deepseek-ai/dsh@0.3.0-rc.4`；固定版本由 `ci.yml` 传给 `integration.yml`。
 - DSH 宿主要求 Node `^24.22.3 || >=26.13.1`；不要用更早的 24.x 推断可运行。
 - 集成测试默认不启用真实 API 采样（`TOKEN_DASH_E2E_LIVE` 仅本地 opt-in）。
 
@@ -42,11 +46,11 @@ npm run pack                # 仅本地打包/发布流程使用，生成 build/
 
 ## 选项（仓库设置，不在仓库文件）
 
-- 默认不开启 `main` 分支保护，可直接提交；每次 push 都会自动跑完整 `ci.yml`。
+- 直接推送 `main` 是否允许由仓库设置决定，自动检查发生在推送之后，不会自动回滚提交。
 - 若要“合并前必须全绿”：用分支保护 / ruleset 要求 PR，必需检查只选 `ci-gate`（被跳过的 job 不能被设为必需）。开启后直接 push `main` 会被 GitHub 拒绝。
 
 ## 相关文档
 
-- 设计：[docs/plan/active/feature_ci_pipeline.md](plan/active/feature_ci_pipeline.md)
+- 设计：[docs/design.md](design.md)「CI 与 CD：验证和发布分开」
 - 发布：[docs/release.md](release.md)、[`.agents/skills/dsh-token-dash-release/SKILL.md`](../.agents/skills/dsh-token-dash-release/SKILL.md)
 - 参考仓库：[reference/README.md](../reference/README.md)

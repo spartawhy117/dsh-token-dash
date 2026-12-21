@@ -35,7 +35,7 @@
 5. **测试**：`npm test`（L1）+ `npm run test:integration` 全绿；CI 在 tag 上会通过 `verify` 重跑这套（含 Node 20 / 24 单测、pack、Windows 集成测试）。
 6. **提交**：`git add -A && git commit -m "chore: release X.Y.Z" && git push`；确认无 `.tmp/`、`build/`、凭证。
 7. **打 tag**：`git tag -a vX.Y.Z -m "X.Y.Z" && git push origin vX.Y.Z`。自动触发：
-   - 只触发一个 `publish.yml`（workflow 名 `release`）：`guard` 校验 tag 与 `package.json` 版本 → `verify` 复用 `ci.yml`（Node 20 / 24 单测 + tarball 校验 + Windows 集成测试）→ `prepare` pack + 按版本生成 notes + artifact → `publish` 发布 npm（`--provenance`，OIDC；已存在则跳过）并创建 GitHub Release（已存在则跳过）。
+   - 只触发一个 `publish.yml`（workflow 名 `release`）：`guard` 校验 tag 与 `package.json` 版本 → `verify` 显式请求 `ci.yml` 完整验证（`full: true`）：重跑 Node 20 / 24 单测、tarball 校验和 Windows 集成测试→ `prepare` pack + 按版本生成 notes + artifact → `publish` 发布 npm（`--provenance`，OIDC；已存在则跳过）并创建 GitHub Release（已存在则跳过）。
    - 文件名 `publish.yml` 是 npm Trusted Publishing 的信任目标，不要改名或删除；手动 `Run workflow` 只干跑（verify + prepare，不发布）。
    - 易错点：tag 必须与 `package.json` 一致；`-local` 版本禁止打 tag；任一 verify 失败即不发布。
 8. **核验**：

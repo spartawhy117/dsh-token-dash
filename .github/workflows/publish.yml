@@ -46,6 +46,8 @@ jobs:
   verify:
     needs: guard
     uses: ./.github/workflows/ci.yml
+    with:
+      full: true
 
   prepare:
     needs: [guard, verify]
