@@ -228,7 +228,7 @@ function normalizePrefs(input, base) {
   return prefs
 }
 
-function isLoopbackRequest(req) {
+export function isLoopbackRequest(req) {
   const remote = String(req.socket?.remoteAddress ?? '')
   if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote)) return false
   const host = String(req.headers?.host ?? '').replace(/:\d+$/, '')
@@ -241,6 +241,16 @@ function isLoopbackRequest(req) {
   } catch {
     return false
   }
+}
+
+/**
+ * 路由准入。DSH 0.3.x 的 webServer 对默认 `required` 的路由先做认证，再把通过认证的 Peer 作为
+ * handler 第三个参数传入；经远程入口（tailnet / 反向代理域名）访问时 Host 不是回环名，但请求
+ * 已由宿主认证，应放行。没有 Peer 的宿主（0.2.x 只传两个参数）保持原有的回环判定。
+ */
+export function isRouteAdmitted(req, peer) {
+  if (peer !== undefined && peer !== null) return true
+  return isLoopbackRequest(req)
 }
 
 export function apply(ctx) {
@@ -545,9 +555,9 @@ export function apply(ctx) {
     const off = webServer.register({
       kind: 'prefix',
       path: ROUTE_PREFIX,
-      handler: async (req, res) => {
+      handler: async (req, res, peer) => {
         const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-        if (!isLoopbackRequest(req)) {
+        if (!isRouteAdmitted(req, peer)) {
           let rejection
           try {
             rejection = await scoped.get?.('connection')?.requestRejection?.(req)
