@@ -346,7 +346,7 @@ src/
   diagnostics.js 日志器（JSONL、脱敏、轮转）
   version.js     版本比较（本地包提示更新判定）
 locale/          zh.json / en.json
-scripts/e2e.mjs  端到端测试（Playwright）
+scripts/integration.mjs  集成测试（真实宿主 API + Playwright UI）
 test/unit/       L1 单元测试
 docs/            本目录
 ```

@@ -24,6 +24,7 @@
 | `third-party/dsh-computer-use-win` | `Yu-tao-Li/dsh-computer-use-win` | `1c075bb` | `ci.yml` 用 `workflow_call` 供 `release.yml` 复用；windows-latest 真实桌面分片矩阵与宿主版本矩阵；`release.yml` 走 Trusted Publishing |
 | `third-party/Argus` | `Ray-lea/Argus` | `ba6eb76` | `check.yml` 只在 PR / 手动 / `workflow_call` 触发；action 固定到 commit SHA；把 `pnpm check` 拆成可定位失败的独立步骤；`release.yml` 串联签名与发布 |
 | `third-party/irori` | `irori-app/irori` | `1fc8a4b` | 按路径过滤选测（`ci_changes.py` / `ci_affected.py`）；PR gate 与多平台发布、签名、provenance 链路 |
+| `third-party/cc-switch` | `farion1231/cc-switch` | `411687c` | 目前参考中 workflow 管理最成熟：`changes` 按路径算 scope，PR 上结合实时标签与补丁兜底；前后端各自按需跑；`ci-gate` 是分支保护唯一必需检查（成功/跳过算过，失败/取消拦下）；PR 与 main 共用一份 `ci.yml`（无 `workflow_call`）；release 支持手动干跑、签名/公证与 `latest.json` 完整性门 |
 
 ## 截图索引（本地）
 

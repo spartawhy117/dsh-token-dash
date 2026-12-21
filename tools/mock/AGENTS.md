@@ -8,7 +8,7 @@
 |---|---|---|
 | `fixtures.mjs` | 唯一假数据源：`summary` / 订阅子集 / `usageFor` / `prefs` | `shots.mjs`、`npm run preview`、人工核对 |
 | `shots.mjs` | 用 fixtures 生成 README 定稿图，写 `docs/pic/` | README / README.en |
-| `scripts/e2e.mjs` 内联 fixture | 只服务断言，不与 `fixtures.mjs` 共享 | E2E |
+| `scripts/integration.mjs` 内联 fixture | 只服务断言，不与 `fixtures.mjs` 共享 | 集成测试 |
 
 - 两边 fixture 不要求同步字段；**但状态集合必须一致**（见 §2）。
 
@@ -57,4 +57,4 @@
 
 - 为了让页面「好看」而改阈值或伪造已用/预算关系。
 - 只加数据不加状态；或只改 `shots.mjs` 而不改 `fixtures.mjs`。
-- 把 e2e 内联 fixture 当作预览数据源。
+- 把集成测试内联 fixture 当作预览数据源。

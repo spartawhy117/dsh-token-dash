@@ -1,7 +1,7 @@
 /**
  * 预览规格单一来源。
  *
- * 消费者：tools/preview/render.mjs（HTML 预览）、scripts/e2e.mjs（尺寸断言，后续接入）。
+ * 消费者：tools/preview/render.mjs（HTML 预览）、scripts/integration.mjs（尺寸断言，后续接入）。
  * 修改尺寸只改本文件；预览与断言一起跟上。
  */
 

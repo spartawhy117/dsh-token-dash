@@ -168,7 +168,8 @@ dsh plugin --profile desktop add /path/to/dsh-token-dash-x.y.z.tgz
 ```bash
 npm run logs -- --tail 50   # 日志：$DSH_HOME/logs/dsh-token-dash/，设置页可打开
 npm test                    # 单元测试
-npm run e2e                 # 端到端
+npm run test:integration    # 集成测试（真实宿主 API + Playwright UI）
+npm run e2e                 # 同上，兼容别名
 npm run shots               # 重生成实现侧截图
 npm run pack                # 生成发布 tarball
 ```

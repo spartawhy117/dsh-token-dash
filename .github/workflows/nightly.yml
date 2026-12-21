@@ -1,0 +1,33 @@
+# 每日 / 手动：用最新 DSH 宿主跑同一套 ci.yml（单测 + pack + Windows 集成测试），外加依赖审计。
+# 只做漂移检测，不阻塞 PR 与发布。
+name: nightly
+
+on:
+  schedule:
+    # 19:00 UTC = 北京时间 03:00
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  host-latest:
+    uses: ./.github/workflows/ci.yml
+    with:
+      dsh_version: latest
+
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - name: Audit dependencies
+        run: pnpm audit --audit-level=high

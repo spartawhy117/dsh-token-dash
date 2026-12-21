@@ -21,7 +21,7 @@ export const name = 'dsh-token-dash'
 const ROUTE_PREFIX = '/token-dash/api'
 /**
  * 当前版本：默认取 package.json。TOKEN_DASH_CURRENT_VERSION 可覆盖，
- * 供 e2e 用「真实 GitHub/npm 已发布版本」跑完整更新链路（不必真的装一个旧包）。
+ * 供集成测试用「真实 GitHub/npm 已发布版本」跑完整更新链路（不必真的装一个旧包）。
  * 但「安装」环节仍走真实 CLI，因此覆盖值只影响比对基准，不影响安装目标。
  */
 const CURRENT_VERSION = (() => {
@@ -61,7 +61,7 @@ export function probeDelayUntil(lastStarted, refreshMs, now = Date.now()) {
   return start + Math.floor(base * 0.9) - now
 }
 
-/** Locate the bundled dsh CLI (same layout scripts/e2e.mjs relies on). */
+/** Locate the bundled dsh CLI (same layout scripts/integration.mjs relies on). */
 function findDshCli() {
   const fromEnv = process.env.DSH_CLI
   if (typeof fromEnv === 'string' && fromEnv !== '' && existsSync(fromEnv)) return fromEnv

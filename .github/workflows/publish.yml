@@ -1,8 +1,8 @@
-# 推送版本 tag 触发 npm 发布：校验 tag 与 package.json 版本一致，provenance 附源信息。
-# 认证走 Trusted Publishing（OIDC）：npm 包设置里已信任本 workflow（publish + stage + dist-tag），
-# 无需任何 NPM_TOKEN secret（granular token 直发权限 2027-01 废弃，此模式为官方推荐）。
-# 注意：首次发布验证过配置后，之后推 tag 即全自动上线（无人工审批关口）。
-name: publish
+# 推送版本 tag 触发发布：复用 ci.yml 全量验证（单测 + tarball + 集成测试）→ pack → GitHub Release + npm 发布。
+# 认证走 Trusted Publishing（OIDC）：npm 包设置的 Workflow filename 指向本文件 publish.yml，
+# 不能改名或删除；npm publish 必须直接写在本文件内（npm 文档：workflow_call 时校验调用方 workflow 名）。
+# 手动触发 workflow_dispatch 只做干跑（verify + pack + notes + artifact），不发布。
+name: release
 
 on:
   push:
@@ -14,55 +14,111 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-${{ github.ref }}
+  # 区分事件名：手动干跑选同一 tag 时不会取消正式发布。
+  group: publish-${{ github.event_name }}-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  # 发布前先跑 ci.yml：Node 20 / 24 单测与 tarball 内容校验。
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Validate version and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          case "$VERSION" in *-local.*) echo '::error::本地构建版本不能发布'; exit 1 ;; esac
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "::error::tag $GITHUB_REF_NAME 与 package.json 版本 $VERSION 不一致，请修正后重打 tag"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        id: version
+
+  # 发布前先跑 ci.yml：Node 20 / 24 单测 + tarball 校验 + Windows 集成测试（固定 DSH 宿主）。
   verify:
+    needs: guard
     uses: ./.github/workflows/ci.yml
 
-  publish:
-    needs: verify
-    permissions:
-      contents: read
-      id-token: write # npm provenance / OIDC 必需
+  prepare:
+    needs: [guard, verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ needs.guard.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Pack tarball
+        run: npm run pack
+      - name: Generate release notes from CHANGELOG
+        run: node scripts/release-notes.mjs "${{ needs.guard.outputs.version }}" --out build/release-notes.md
+      - name: Upload release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: |
+            build/*.tgz
+            build/release-notes.md
+          if-no-files-found: error
+          retention-days: 7
 
-      - uses: actions/setup-node@v4
+  publish:
+    # 只由 push tag 真正发布；手动 workflow_dispatch 停在 prepare（干跑）。
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [guard, prepare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-
-      - name: 校验 tag 与 package.json 版本一致
-        run: |
-          PKG_VERSION="$(node -p "require('./package.json').version")"
-          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
-            TAG_VERSION="${GITHUB_REF_NAME#v}"
-            if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
-              echo "::error::tag ${GITHUB_REF_NAME} 与 package.json 版本 ${PKG_VERSION} 不一致，请修正后重打 tag"
-              exit 1
-            fi
-          fi
-          if [[ "$PKG_VERSION" == *-local.* ]]; then
-            echo "::error::本地构建版本 ${PKG_VERSION} 不能发布到 npm"
-            exit 1
-          fi
-          echo "PKG_VERSION=$PKG_VERSION" >> "$GITHUB_ENV"
-
-      - name: 升级 npm CLI（Trusted Publishing 需要 11.5.1+，setup-node 自带版本偏旧）
+      - name: Download release assets
+        uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: build
+      - name: Upgrade npm CLI
         run: |
           npm install -g npm@latest
           npm --version
-
-      # npm publish 会先执行 prepublishOnly：npm test（L1 单测，node 内置 runner 零依赖）。
-      # OIDC 直发模式：不设置 NODE_AUTH_TOKEN，npm CLI 检测到 CI 的 OIDC 环境后自动换取短期令牌。
-      - name: 发布到 npm
+        # Trusted Publishing 需要 11.5.1+，setup-node 自带版本偏旧
+      - name: Publish to npm if version is missing
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          ARGS=(--provenance --access public)
-          if [[ "$PKG_VERSION" == *-* ]]; then
-            ARGS+=(--tag next)
+          set -euo pipefail
+          if npm view "dsh-token-dash@$VERSION" version >/dev/null 2>&1; then
+            echo "::notice::dsh-token-dash@$VERSION 已发布，跳过 npm publish"
+          else
+            ARGS=(--provenance --access public)
+            case "$VERSION" in *-*) ARGS+=(--tag next) ;; esac
+            npm publish "${ARGS[@]}"
           fi
-          npm publish "${ARGS[@]}"
+      - name: Create GitHub Release if missing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "::notice::Release v$VERSION 已存在，跳过"
+          else
+            gh release create "v$VERSION" build/*.tgz --title "v$VERSION" --notes-file build/release-notes.md
+          fi

@@ -10,8 +10,8 @@ description: 管理 dsh-token-dash 的本地构建草稿（CHANGELOG local 块�
 开始前确认当前工作区是 dsh-token-dash，并核对：
 
 - `AGENTS.md`、`package.json`、`CHANGELOG.md`、`docs/release.md`
-- `.github/workflows/release.yml`、`.github/workflows/publish.yml`
-- `scripts/release-notes.mjs`、`scripts/e2e.mjs`、`test/unit/`
+- `.github/workflows/publish.yml`（唯一的发布 workflow，文件名是 npm Trusted Publishing 的信任目标）、`.github/workflows/ci.yml`、`.github/workflows/nightly.yml`
+- `scripts/release-notes.mjs`、`scripts/integration.mjs`、`test/unit/`
 - `references/official-release-version.md`
 
 ## 动作
@@ -20,7 +20,7 @@ description: 管理 dsh-token-dash 的本地构建草稿（CHANGELOG local 块�
 | --- | --- | --- |
 | 本地打包 | `本地打包`、`本地版本`、`候选包` | 版本改为 `X.Y.Z-local.N`；在 CHANGELOG 顶部新增/更新 local 草稿块；测试、打包、可选本地安装；不 tag、不发布 |
 | 整理 CHANGELOG | `整理 changelog`、`优化 changelog` | 维护“完整正式历史 + 顶部 local 草稿”；正式目标先把 local 块合并进正式块并删除，输出预览 |
-| 正式发布 | `发版`、`发布版本`、`正式发布` | 合并并删除 local 块，生成正式块；测试、提交、tag、双 workflow、核验 npm/Release |
+| 正式发布 | `发版`、`发布版本`、`正式发布` | 合并并删除 local 块，生成正式块；测试、提交、tag、单个发布 workflow、核验 npm/Release |
 | 补 Release notes | `release notes 不对`、`Release 为空` | 按 tag 版本从 CHANGELOG 生成 body，`gh release edit` 后复查 |
 
 ## 版本与历史模型
@@ -33,7 +33,7 @@ description: 管理 dsh-token-dash 的本地构建草稿（CHANGELOG local 块�
 6. 唯一版本基准是 `references/official-release-version.md` 的「最新已发布版本」，local 版本不更新基准、不参与计算。
 7. 发布前核验：`npm view dsh-token-dash dist-tags --json` 的 `latest` 与 `gh release view v<version>` 的 tag 必须与记录一致。
 8. 版本号由用户确认；纯修复升 PATCH，新增功能升 MINOR，破坏性变更升 MAJOR。
-9. local 版本禁止打 tag、禁止触发 `release`/`publish` workflow；未推 tag 前不得声称已上线。
+9. local 版本禁止打 tag、禁止触发发布 workflow；未推 tag 前不得声称已上线。
 
 ## CHANGELOG 写法
 
@@ -50,11 +50,11 @@ description: 管理 dsh-token-dash 的本地构建草稿（CHANGELOG local 块�
 > **硬门槛：只有用户在当前轮显式说出“本地打包 / 本地版本 / 候选包”才执行。** 完成 issue、修复、测试或提交后不得自动本地打包、改 `package.json` 版本或写 CHANGELOG local 块；不得以“顺手验证”为由绕过。
 
 1. 执行版本基准核验；确认目标 base 与下一个 `-local.N`（同 base 取 CHANGELOG local 块最大值 +1）。
-2. 更新 `package.json` 为 `X.Y.Z-local.N`；同步 `scripts/e2e.mjs` 两处版本 fixture（`baseSummary.version`、update mock 的 `current`）。
+2. 更新 `package.json` 为 `X.Y.Z-local.N`；同步 `scripts/integration.mjs` 两处版本 fixture（`baseSummary.version`、update mock 的 `current`）。
 3. 在 `CHANGELOG.md` 顶部新增或更新该 local 块，记录本次修改（这是中间产物记录，不是正式历史）。
-4. 运行 `npm test` 与 `npm run e2e`；全绿后 `npm run pack`，确认 `build/dsh-token-dash-X.Y.Z-local.N.tgz`。
+4. 运行 `npm test` 与 `npm run test:integration`；全绿后 `npm run pack`，确认 `build/dsh-token-dash-X.Y.Z-local.N.tgz`。
 5. 可选本地安装：`dsh plugin --profile desktop add build/dsh-token-dash-X.Y.Z-local.N.tgz`。
-6. 停止：不创建 tag、不推送发布 tag、不触发 release/publish；是否提交由用户决定。
+6. 停止：不创建 tag、不推送发布 tag、不触发发布 workflow；是否提交由用户决定。
 
 ## 整理 CHANGELOG
 
@@ -67,10 +67,10 @@ description: 管理 dsh-token-dash 的本地构建草稿（CHANGELOG local 块�
 1. 确认工作区只有本次发布相关改动（`.tmp/`、`build/` 不入库）。
 2. 确认 CHANGELOG 顶部已无 `-local` 块，正式块已聚合全部变更。
 3. 核对 `package.json#description` 仍是当前版本能力的准确描述——市场「已安装」卡片读取的就是这个字段（不读市场索引），新增能力后最容易漏改。
-4. 运行 `npm test` 与 `npm run e2e`；全绿后 `npm run pack`，确认 `build/dsh-token-dash-<version>.tgz`。
+4. 运行 `npm test` 与 `npm run test:integration`；全绿后 `npm run pack`，确认 `build/dsh-token-dash-<version>.tgz`。
 5. 提交：`git add -A && git commit -m "chore: release <version>"`，推送 `main`。
 6. 创建并推送 tag：`git tag -a v<version> -m "<version>" && git push origin v<version>`。
-7. 等待两个 workflow 成功：`gh run watch <id> --exit-status`（`release` 与 `publish`；两者都先执行 `verify` 复用 `ci.yml` 的 Node 20 / 24 单测与 tarball 校验）。
+7. 等待唯一发布 workflow（`publish.yml`，workflow 名 `release`）成功：`gh run watch <id> --exit-status`。它先执行 `verify` 复用 `ci.yml`（Node 20 / 24 单测 + tarball 校验 + Windows 集成测试），再 `prepare` 打包、生成 Release notes，最后 `publish` 发布 npm 与 GitHub Release（已存在则跳过）。
 8. 核验 npm：`npm view dsh-token-dash dist-tags --json` 的 `latest` 必须是 <version>；npm 处理可能延迟数分钟，轮询而非立即判定失败。
 9. 核验 GitHub Release：`gh release view v<version> --json body,assets`。body 必须等于 CHANGELOG 对应正式块；assets 必须含 `dsh-token-dash-<version>.tgz`。
 10. body 为空、缺失或与 CHANGELOG 不一致时立即修复：
@@ -88,7 +88,7 @@ gh release view v<version> --json body
 - 版本基准与 npm latest / GitHub latest Release / tag 不一致。
 - 正式发布时 CHANGELOG 仍残留 `-local` 块，或正式块未聚合全部变更。
 - 试图给 `-local` 版本打 tag 或发布。
-- `npm test` 或 `npm run e2e` 失败。
+- `npm test` 或 `npm run test:integration` 失败。
 - 工作区混入无关文件、`.tmp/`、`build/` 或真实凭证。
 - Release body 为空、只有 Full Changelog、不是对应正式块，或与 CHANGELOG 不一致。
 - npm latest 未指向目标版本（等待超过 10 分钟仍不生效）。
@@ -97,4 +97,4 @@ gh release view v<version> --json body
 
 本地打包：local 版本、CHANGELOG local 块、测试、tarball、安装/提交状态。
 
-正式发布：版本、合并的 local 块数量、正式 CHANGELOG 预览、测试、提交 SHA、tag、两个 workflow 结论、npm latest、Release URL / body 校验、版本记录提交 SHA。
+正式发布：版本、合并的 local 块数量、正式 CHANGELOG 预览、测试、提交 SHA、tag、发布 workflow 结论（verify 含集成测试 / prepare / publish，或跳过原因）、npm latest、Release URL / body 校验、版本记录提交 SHA。

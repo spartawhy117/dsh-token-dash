@@ -5,7 +5,7 @@
 
 ## 一、为什么这样做
 
-E2E 里把 `TOKEN_DASH_CURRENT_VERSION` 压到 `2.1.0`，对 npm 上真实存在的 `2.2.0` 判定「可更新」，
+集成测试里把 `TOKEN_DASH_CURRENT_VERSION` 压到 `2.1.0`，对 npm 上真实存在的 `2.2.0` 判定「可更新」，
 检测源、版本比较、安装 spec 全部是生产代码。人工验证再进一步：**真的装一个低版本包**，
 连「安装后的包版本」也是真实的。
 
@@ -96,10 +96,10 @@ $cli = 'C:\Users\Admin\AppData\Local\Programs\DeepSeek Harness\resources\runtime
 
 | 项 | 覆盖 |
 |---|---|
-| 真实 registry 判定（2.1.0 → 2.2.0） | E2E L2 |
-| 5min 缓存生效 | E2E L2 |
+| 真实 registry 判定（2.1.0 → 2.2.0） | 集成测试 L2 |
+| 5min 缓存生效 | 集成测试 L2 |
 | 版本比较（含 local ↔ 正式版） | L1 `isNewer`（复用生产实现） |
-| 启动无条件检测 | E2E L3 |
-| `available` / `confirm` / `error` 态渲染与尺寸 | E2E L3 |
-| 自动失败可见且按钮不变红 | E2E L3 |
+| 启动无条件检测 | 集成测试 L3 |
+| `available` / `confirm` / `error` 态渲染与尺寸 | 集成测试 L3 |
+| 自动失败可见且按钮不变红 | 集成测试 L3 |
 | 安装链路 | **不覆盖**，只能人工（会改本机插件） |

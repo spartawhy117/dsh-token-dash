@@ -170,7 +170,8 @@ Update: run `update` with the same name, or use the update button on the right o
 ```bash
 npm run logs -- --tail 50   # $DSH_HOME/logs/dsh-token-dash/; the settings page opens the folder
 npm test                    # unit tests
-npm run e2e                 # end-to-end
+npm run test:integration    # integration (real host API + Playwright UI)
+npm run e2e                 # alias
 npm run shots               # regenerate implementation screenshots
 npm run pack                # build the release tarball
 ```

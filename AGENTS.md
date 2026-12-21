@@ -48,7 +48,7 @@
 - 四层分离：`tools/preview/templates/`（定稿原型）与 `drafts/`（探索稿）入库；`.tmp/preview/` 只放渲染器产出的 HTML（PNG 仅在 `--png` 时生成）；`docs/pic/` 只放定稿图，仅 `preview:publish` 写入。
 - **手写 HTML 不落 `.tmp/`**：探索写 `tools/preview/drafts/<name>.html`，跑 `npm run preview drafts/<name>`；定稿时把数值搬进 `spec.mjs`、改用变量后再移入 `templates/`。
 - 默认只生成 `.tmp/preview/<name>.html`，**在 IDE 里直接预览**（比截图更接近真实渲染）；需要静态图才加 `--png`，进 README / 设计文档才 `preview:publish`。
-- 尺寸、字号、间距只在 `tools/preview/spec.mjs` 定义一次；预览模板与后续 E2E 尺寸断言共用，禁止各写一份。
+- 尺寸、字号、间距只在 `tools/preview/spec.mjs` 定义一次；预览模板与后续集成测试尺寸断言共用，禁止各写一份。
 - 设计文档引用 `templates/` 的稳定路径或 `npm run preview` 命令，不引用 `.tmp/`；组件形态以原型为准，不维护 ASCII 草图。
 
 ### 4.3 Skill 归属
@@ -62,7 +62,7 @@
 ### 5.1 提交前
 
 1. 更新相关文档：plan / checklist / design / README，以改动范围为准。
-2. 执行受影响验证：L1 `npm test`；涉及 UI 或宿主链路时加 `npm run e2e`；改动打包清单或需要核对发布产物时用 `npm run check:pack`（系统临时目录打包，不写 `build/`）。
+2. 执行受影响验证：L1 `npm test`；涉及 UI 或宿主链路时加 `npm run test:integration`（旧别名 `npm run e2e` 保留）；改动打包清单或需要核对发布产物时用 `npm run check:pack`（系统临时目录打包，不写 `build/`）。
 3. 仅当用户显式要求本地打包或发布时执行 `npm run pack`，并核对 tarball 内容。
 4. 确认无 `.tmp/`、`build/`、真实会话或凭证进入提交。
 5. `commit` + `push`；用户说“提交”默认含推送，除非明确“只本地提交”。
@@ -77,7 +77,7 @@
 ### 5.3 正式发布
 
 - 唯一来源：`docs/release.md` + `.agents/skills/dsh-token-dash-release/SKILL.md`；GitHub Release 与 npm Trusted Publishing 均由 tag 触发。
-- 流程：确认版本 → CHANGELOG 正式块 → L1 + E2E → pack → commit/push → tag → 双 workflow → 核验 npm latest 与 Release body；随后更新 `official-release-version.md`。
+- 流程：确认版本 → CHANGELOG 正式块 → L1 + 集成测试 → pack → commit/push → tag → `publish.yml`（verify 复用 `ci.yml`：单测 + tarball + 集成测试）→ 核验 npm latest 与 Release body；随后更新 `official-release-version.md`。
 - Release body 按 tag 版本从 CHANGELOG 提取，不按“文件第一块”；local 块不得进入 Release body。
 - 未获明确授权，不执行 `npm publish`、不推 tag、不声称已上线。
 
@@ -92,7 +92,7 @@
 - 入库：`src/`、`client.js`、`index.js`、`test/`、`tools/`、`scripts/`、`docs/`、`locale/`、`.agents/`、`.github/`、`README*`、`CHANGELOG.md`、`AGENTS.md`、`package.json`、`pnpm-lock.yaml`、`cordis.patch.yml`。
 - 不入库：`node_modules/`、`build/`、`.tmp/`、`artifacts/`、`coverage/`、`playwright-report/`、`test-results/`、`*.tgz`、`*.log`、真实会话 JSONL、凭证与密钥。
 - 临时产物、一次性脚本、MCP 输出统一放 `.tmp/`（预览图 `.tmp/preview/`）；不在仓库根或 `src/` 下新建临时文件。
-- E2E 测试脚本与合成 fixture 必须入库；截图、日志、报告、trace 一律忽略。
+- 集成测试脚本（`scripts/integration.mjs`）与合成 fixture 必须入库；截图、日志、报告、trace 一律忽略。
 - `pnpm-lock.yaml` 必须提交，保证可复现安装。
 - **换行符统一 LF**：`.gitattributes` 声明 `* text=auto eol=lf`，图片等二进制显式 `binary`。仓库内与工作区都用 LF（已全量归一，blob 与检出均为 LF）。Windows 上若 Git 系统级 `core.autocrlf=true` 把检出改回 CRLF，用 `git config --local core.autocrlf false` 覆盖后重新检出；出现整文件 diff 时先查 `.gitattributes` 是否被绕过，不要手动改回 CRLF。
 

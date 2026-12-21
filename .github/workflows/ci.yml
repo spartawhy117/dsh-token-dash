@@ -1,23 +1,30 @@
-# PR / 手动 / 发布复用：L1 单测（Node 20 与 24）+ tarball 内容校验。
-# 单测零第三方依赖，不安装 npm 包；E2E 依赖本机已装的 DSH 桌面程序，不在托管 runner 上跑。
+# PR / 手动 / 发布复用：L1 单测（Node 20 与 24）+ tarball 内容校验 + 集成测试。
+# 集成测试用 npm 版 DSH 宿主（固定版本）在 windows-latest 上运行；PR 与 main 都跑全量。
 name: ci
 
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      dsh_version:
+        description: 'DSH host version or dist-tag (e.g. 0.3.0-rc.4, latest)'
+        required: false
+        default: '0.3.0-rc.4'
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  # workflow_call 时 github.workflow 是调用方名字：publish 与 release 同时触发时
-  # 两条验证各跑各的，不互相排队；PR 上的同名 workflow 仍按 PR 编号取消旧运行。
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # PR 连推取消旧运行；main / 手动 / 被调用运行每次独立，保留全部提交的检查记录。
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  unit:
     name: Node ${{ matrix.node }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -26,13 +33,73 @@ jobs:
       matrix:
         node: [20, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
       # test/unit 只 import node: 内置模块与仓库相对路径，不需要 node_modules。
       - name: Unit tests
         run: npm test
+
+  pack:
+    name: Pack contents
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       # 实际 npm pack 出 tarball（落在系统临时目录）并按发布契约校验内容。
       - name: Verify tarball contents
         run: npm run check:pack
+
+  integration:
+    name: Integration (Windows, DSH)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          run_install: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.22.3
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium
+      - name: Install fixed DSH host
+        run: node scripts/install-host.mjs "${{ inputs.dsh_version || '0.3.0-rc.4' }}" "${{ runner.temp }}/dsh-host"
+      - name: Integration tests
+        env:
+          DSH_CLI_JS: ${{ runner.temp }}/dsh-host/node_modules/@deepseek-ai/dsh/lib/bin.js
+        run: npm run test:integration
+      - name: Upload integration diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-diagnostics
+          path: .tmp/integration
+          if-no-files-found: ignore
+          retention-days: 7
+
+  gate:
+    name: ci-gate
+    if: always()
+    needs: [unit, pack, integration]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Upstream results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in
+              success|skipped) ;;
+              *) echo "::error::a required job ended as '$r'"; exit 1 ;;
+            esac
+          done

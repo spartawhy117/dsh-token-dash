@@ -1,10 +1,12 @@
 /**
- * L2 + L3 E2E: temporary DSH_HOME + web profile, API assertions and Playwright UI.
- * Usage: node scripts/e2e.mjs [--keep]
+ * L2 + L3 integration: temporary DSH_HOME + web profile, real host API assertions and Playwright UI.
+ * Host selection: DSH_CLI_JS points to an npm DSH CLI (node lib/bin.js); otherwise DSH_APP_ROOT
+ * points to the desktop install (default LOCALAPPDATA/Programs/DeepSeek Harness).
+ * Usage: node scripts/integration.mjs [--keep]
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { chromium } from 'playwright'
 import { zstdCompressSync } from 'node:zlib'
@@ -14,24 +16,30 @@ const root = resolve('.')
 const PKG_VERSION = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
 const keep = process.argv.includes('--keep')
 const tmpRoot = join(root, '.tmp')
-const home = join(tmpRoot, `e2e-home-${Date.now()}`)
+const diag = join(tmpRoot, 'integration')
+const home = join(tmpRoot, `integration-home-${Date.now()}`)
+const npmCli = process.env.DSH_CLI_JS
 const appRoot = process.env.DSH_APP_ROOT ?? join(process.env.LOCALAPPDATA ?? '', 'Programs', 'DeepSeek Harness')
 const exe = join(appRoot, 'DeepSeek Harness.exe')
-const cliJs = join(appRoot, 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
+const cliJs = npmCli ?? join(appRoot, 'resources', 'app.asar', 'dsh', 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js')
+const hostCommand = npmCli ? process.execPath : exe
+const hostArgs = npmCli ? [cliJs] : ['--expose-internals', cliJs]
 mkdirSync(home, { recursive: true })
-assert.ok(existsSync(exe), `DSH executable not found: ${exe} (set DSH_APP_ROOT)`)
+mkdirSync(diag, { recursive: true })
+assert.ok(npmCli ? existsSync(npmCli) : existsSync(exe), `DSH host not found: ${npmCli ?? exe} (set DSH_CLI_JS or DSH_APP_ROOT)`)
 
-const nodeEnv = (env) => ({ ...env, ELECTRON_RUN_AS_NODE: '1' })
+const nodeEnv = (env) => npmCli ? env : ({ ...env, ELECTRON_RUN_AS_NODE: '1' })
 function run(args, env) {
-  return execFileSync(exe, ['--expose-internals', cliJs, ...args], { env: nodeEnv(env), encoding: 'utf8' })
+  return execFileSync(hostCommand, [...hostArgs, ...args], { env: nodeEnv(env), encoding: 'utf8' })
 }
 function startWeb(env) {
-  const child = spawn(exe, ['--expose-internals', cliJs, '--profile', 'web', '--port', '0', '--no-open'], { env: nodeEnv(env), windowsHide: true })
+  const child = spawn(hostCommand, [...hostArgs, '--profile', 'web', '--port', '0', '--no-open'], { env: nodeEnv(env), windowsHide: true })
   let log = ''
   const ready = new Promise((resolveReady, reject) => {
     const timer = setTimeout(() => reject(new Error(`web start timeout:\n${log}`)), 30000)
     const onData = (chunk) => {
       log += chunk.toString()
+      appendFileSync(join(diag, 'host.log'), chunk.toString())
       const match = log.match(/http:\/\/127\.0\.0\.1:(\d+)\/\?token=([^\s]+)/)
       if (match) { clearTimeout(timer); resolveReady({ base: `http://127.0.0.1:${match[1]}`, token: match[2] }) }
     }
@@ -155,7 +163,7 @@ let currentSummary = {
   pricingLinks,
   catalog: { version: 1, updatedAt: '1793591115', source: 'community-gitee', url: 'https://gitee.com/oyw125/model-price-table', origin: 'live', routerOrigin: 'live', fetchedAt: 1793591115000, degraded: false, reason: null },
   showBalance: true,
-  // P4 v2（REQ-11 / REQ-20）：数据面透传的三个键，e2e 以 mock 为准，由 setDisplay() 切换
+  // P4 v2（REQ-11 / REQ-20）：数据面透传的三个键，集成测试以 mock 为准，由 setDisplay() 切换
   showPill: true,
   showSidebarQuota: true,
   sidebarQuotaMode: 'all',
@@ -260,14 +268,14 @@ let usageDelay = 0
 // 这样 /update 走真实后端路径，能测到「本地源 → 判定 → 提示 → 安装」整条链路。
 // 更新检测走真实链路：宿主直接请求 npm registry，不注入任何假版本源。
 // TOKEN_DASH_CURRENT_VERSION 把「当前版本」压到 2.1.0，让它对 registry 上的最新版判定为有新版本——
-// 这样 e2e 覆盖的是真实的 registry 请求、真实的版本比较、真实的安装 spec，全程没有自造数据。
+// 这样集成测试覆盖的是真实的 registry 请求、真实的版本比较、真实的安装 spec，全程没有自造数据。
 const UPDATE_BASELINE_VERSION = '2.1.0'
 const env = { ...process.env, DSH_HOME: home, TOKEN_DASH_CURRENT_VERSION: UPDATE_BASELINE_VERSION }
 let server
 let browser
 try {
   run(['plugin', '--profile', 'web', 'add', `link:${root}`], env)
-  mkdirSync(join(tmpRoot, 'e2e'), { recursive: true })
+  // 诊断目录 diag 已在启动前创建；以下 fixture 目录均在临时 DSH_HOME 下
   const dataDir = join(home, 'dsh-token-dash')
   mkdirSync(dataDir, { recursive: true })
   const fixtureLines = readFileSync(join(root, 'test', 'fixtures', 'e2e-session.jsonl'), 'utf8').split(/\r?\n/).filter(Boolean)
@@ -294,7 +302,7 @@ try {
   }, null, 2))
   server = startWeb(env)
   const { base, token } = await server.ready
-  console.log(`[e2e] web ${base}`)
+  console.log(`[integration] web ${base}`)
 
   // DSH 0.3 起，/token-dash/api 需要登录 Peer；先用 launch token 换 API Cookie。
   const connect = await fetch(`${base}/connect?token=${encodeURIComponent(token)}`, { redirect: 'manual' })
@@ -443,7 +451,7 @@ try {
   })
 
   // 更新检测的时间戳在 localStorage（apply 时看板可能尚未挂载，读不到 /prefs）。
-  // 每次 e2e 用干净的 localStorage，保证启动补检必然触发，结果可复现。
+  // 每次集成测试用干净的 localStorage，保证启动补检必然触发，结果可复现。
   // updateStartupDelay 也存 localStorage（apply 阶段读不到 prefs），测试改成 1s。
   // 同时预置「刚刚检测过」的时间戳：启动检测必须无条件执行，不能被它挡掉。
   await page.addInitScript(() => {
@@ -474,8 +482,12 @@ try {
   await page.waitForTimeout(2000)
   let bodyText = await page.locator('body').innerText()
   if (!bodyText.includes('E2E')) {
+    // 页面重载会再触发一次启动拍；请求计数只统计最后一次加载的启动拍，避免 4×usage 变成 8。
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.waitForTimeout(2000)
+    summaryRequests = 0
+    usageRequests = 0
+    prefsRequests = 0
     bodyText = await page.locator('body').innerText()
   }
   assert.match(bodyText, /E2E|标准模式/)
@@ -758,7 +770,7 @@ try {
       if (await popover.count() > 0) return
       // 块自身是 role=button：evaluate(node.click()) 直接触发 React onClick，不走命中测试、不等 actionability。
       // 旧写法 subfoot.locator('[data-testid=token-dash-subfoot]').click() 是在块内部再找同一个 testid（永远找不到），
-      // 每次都要等满 Playwright 默认 30s action timeout 再被 .catch(() => {}) 吞掉——这正是本轮 e2e 变慢的主因。
+      // 每次都要等满 Playwright 默认 30s action timeout 再被 .catch(() => {}) 吞掉——这正是本轮集成测试变慢的主因。
       await jsClick(subfoot)
       if (await popover.count() === 0) await subfoot.click({ timeout: 2000 })
       await popover.waitFor({ timeout: 4000 })
@@ -965,10 +977,10 @@ try {
 
     // 5) 侧栏宽度下的单行与溢出（REQ-19 / REQ-21 / REQ-22）：
     //    三档宽度（264 / 280 / 420）的单行与溢出已由预览稿 tools/preview/drafts/sidebar-sub-footer-v2.html
-    //    的页面内脚本实测覆盖（window.__P4MEASURE__），e2e 只在宿主实际宽度下断言：五家订阅行全部单行、
+    //    的页面内脚本实测覆盖（window.__P4MEASURE__），集成测试只在宿主实际宽度下断言：五家订阅行全部单行、
     //    块 scrollWidth - clientWidth ≤ 1、滑杆图标 left ≥ 内容 right（无重叠）。
     const sidebarActualWidth = await page.locator('[data-slot="sidebar.footer.action"]').evaluate((node) => node.parentElement.getBoundingClientRect().width)
-    console.log(`[e2e] sidebar width = ${sidebarActualWidth}`)
+    console.log(`[integration] sidebar width = ${sidebarActualWidth}`)
     const singleAtActual = await subfoot.evaluate((node) => {
       const rows = [...node.querySelectorAll('[data-testid^=token-dash-subfoot-row-]')]
       const items = rows.map((row) => {
@@ -1104,7 +1116,7 @@ try {
   await page.waitForTimeout(350)
   assert.equal(summaryRequests - beforeOpenPanel.summary, 0, `opening P2 must not trigger /summary (Issue #1), got ${summaryRequests - beforeOpenPanel.summary}`)
   assert.equal(usageRequests - beforeOpenPanel.usage, 0, `opening P2 must not trigger /usage (Issue #1), got ${usageRequests - beforeOpenPanel.usage}`)
-  await page.screenshot({ path: join(tmpRoot, 'e2e', 'p2-current.png'), fullPage: true })
+  await page.screenshot({ path: join(diag, 'p2-current.png'), fullPage: true })
 
   // P2: adaptive width, no tabs, current-model four columns.
   const panelBox = await panel.boundingBox()
@@ -1194,9 +1206,9 @@ try {
   // Range switch（Issue #1）：只读 store.usage[range]，不发 /usage 也不发 /summary；
   // 旧实现「切 range 立即拉 /usage（且加载中保留旧表）」的断言已删除，改为「切 range 后请求计数不变 + 表格立即显示该 range 快照」。
   // 当前 mock 四个 range 的 usage 形状相同（usageFor），所以这里断言行仍在、选中态切换、零新请求；
-  // 注：store 单 range 读取的「不同 range 不同数据」由单测（纯函数 / 源码切片）+ mock 差异覆盖，e2e 不另造差异 fixture。
+  // 注：store 单 range 读取的「不同 range 不同数据」由单测（纯函数 / 源码切片）+ mock 差异覆盖，集成测试不另造差异 fixture。
   // 注：mock summary 的 refreshMs 为 60s：store 的自动拍每 60s 会各发 1×/summary + 4×/usage；以下零请求检查窗口要短（≤350ms）
-  // 且尽量贴近操作，避免与自动拍重叠；e2e 总时长若跨过 60s 边界可能偶发，属环境约束（非断言缺陷）。
+  // 且尽量贴近操作，避免与自动拍重叠；集成测试总时长若跨过 60s 边界可能偶发，属环境约束（非断言缺陷）。
   const beforeRangeSwitch = { summary: summaryRequests, usage: usageRequests }
   await jsClick(panel.getByRole('tab', { name: '近30天' }))
   await page.waitForTimeout(300)
@@ -1335,7 +1347,7 @@ try {
     const gap = await boxGap(upper, lower)
     assert.ok(Math.abs(gap - expected) <= 1, `${name} gap ${gap} should be ${expected}±1`)
   }
-  await page.screenshot({ path: join(tmpRoot, 'e2e', 'p2-subscription.png'), fullPage: true })
+  await page.screenshot({ path: join(diag, 'p2-subscription.png'), fullPage: true })
   const subWindowsBox = await subWindows.boundingBox()
   assert.ok(
     subWindowsBox !== null && subWindowsBox.height >= 30 && subWindowsBox.height <= 45,
@@ -1424,7 +1436,7 @@ try {
   assert.equal(await board.count(), 1, 'board remains open after open-board')
   // 全页截图时把 sticky 胶囊改为静态，否则会盖住摘要带与明细。
   await board.getByTestId('token-dash-settings-capsule').evaluate((node) => { node.style.position = 'static' })
-  await page.screenshot({ path: join(tmpRoot, 'e2e', 'p3-board.png'), fullPage: true })
+  await page.screenshot({ path: join(diag, 'p3-board.png'), fullPage: true })
 
   assert.match(await board.innerText(), /API 用量（按供应商）/)
   assert.match(await board.innerText(), /订阅套餐（按供应商）/)
@@ -2063,7 +2075,10 @@ try {
 
   // Logs / data entries stay reachable from the capsule.
   await jsClick(board.getByTestId('token-dash-log-open'))
-  await page.waitForTimeout(200)
+  await page.waitForFunction(() => {
+    const text = document.querySelector('[data-testid=token-dash-board]')?.innerText ?? ''
+    return text.includes('已打开日志文件夹') || text.includes('无法打开，已复制路径')
+  }, null, { timeout: 3000 })
   assert.match(await board.innerText(), /已打开日志文件夹|无法打开，已复制路径/)
   await jsClick(board.getByTestId('token-dash-log-export'))
   await page.waitForTimeout(200)
@@ -2086,7 +2101,7 @@ try {
   await page.waitForTimeout(120)
   const capsuleBg = await reloadedBoard.getByTestId('token-dash-settings-capsule').evaluate((node) => getComputedStyle(node).backgroundColor)
   assert.notEqual(capsuleBg, 'rgba(0, 0, 0, 0)')
-  await page.screenshot({ path: join(tmpRoot, 'e2e', 'p3-dark.png'), fullPage: true })
+  await page.screenshot({ path: join(diag, 'p3-dark.png'), fullPage: true })
   await page.evaluate(() => document.body.removeAttribute('data-ds-dark-theme'))
 
   // E9：英文 locale 下刻度单位必须切到 K / M / B，标题走英文词条（Issue #2）
@@ -2135,7 +2150,7 @@ try {
   await enPage.close()
 
 
-  console.log('[e2e] UI assertions passed')
+  console.log('[integration] UI assertions passed')
 
   // L4 真实调用采样（opt-in）：用真实 Key 发一次极短请求，再走本仓计价链验证可出价。
   // 默认跳过。
@@ -2161,9 +2176,9 @@ try {
     assert.ok(quote !== null, `live model ${liveModel} must be priceable`)
     assert.ok(quote.input > 0 && quote.output > 0, 'live quote must carry real prices')
     const cost = (Number(usage.prompt_tokens ?? 0) * quote.input + Number(usage.completion_tokens ?? 0) * quote.output) / 1e6
-    console.log(`[e2e] L4 live ok model=${liveModel} tokens=${tokens} cost=${cost.toFixed(6)} ${quote.currency} table=${quote.table} ms=${Date.now() - started}`)
+    console.log(`[integration] L4 live ok model=${liveModel} tokens=${tokens} cost=${cost.toFixed(6)} ${quote.currency} table=${quote.table} ms=${Date.now() - started}`)
   } else {
-    console.log('[e2e] L4 live sampling skipped (set TOKEN_DASH_E2E_LIVE=1 to enable)')
+    console.log('[integration] L4 live sampling skipped (set TOKEN_DASH_E2E_LIVE=1 to enable)')
   }
 } finally {
   await browser?.close().catch(() => {})

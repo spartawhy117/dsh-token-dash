@@ -100,7 +100,7 @@ npm run preview page-p3            # IDE 打开 .tmp/preview/page-p3.html
 
 | 改动类型 | 需要同步的位置 | 验证 |
 |---|---|---|
-| 环径、字号、间距、颜色 | `spec.mjs` → 重跑预览 → `ui-design.md` 对应章节 → checklist §九 → 后续 E2E 尺寸断言 | `npm run preview <name>` 目检 |
+| 环径、字号、间距、颜色 | `spec.mjs` → 重跑预览 → `ui-design.md` 对应章节 → checklist §九 → 后续集成测试尺寸断言 | `npm run preview <name>` 目检 |
 | 新增 / 调整卡片状态 | `tools/mock/fixtures.mjs` 数据 + 对应模板 → IDE 预览 `cards-*.html` → `tools/mock/AGENTS.md` §2 状态表 | 逐态对照，缺一态即不合格 |
 | 新增 provider | fixtures 六处（provider / windows / usage / todayModels / monthModels / pricingLinks）→ 预览 → 状态覆盖表 | `npm run shots` + 预览 |
 | 改交互（预算输入、展开、编辑） | 模板 JS + `ui-design.md` 交互章节（§5.6 等）+ checklist 对应 D 条目 | 预览里实际改值 / 点击一遍 |
@@ -126,4 +126,4 @@ npm run preview page-p3            # IDE 打开 .tmp/preview/page-p3.html
 - 文档引用稳定路径（`templates/…`）或命令，不引用 `.tmp/`。
 - `docs/pic/` 只接受 publish 写入；分析跑留在 `.tmp/preview/`。
 - 默认不截图：IDE 预览 HTML 即可；PNG 只在 `--png` / publish 时生成。
-- 尺寸变更只改 `spec.mjs`；预览与后续 E2E 断言都从它取值。
+- 尺寸变更只改 `spec.mjs`；预览与后续集成测试断言都从它取值。
