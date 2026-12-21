@@ -273,6 +273,7 @@ const UPDATE_BASELINE_VERSION = '2.1.0'
 const env = { ...process.env, DSH_HOME: home, TOKEN_DASH_CURRENT_VERSION: UPDATE_BASELINE_VERSION }
 let server
 let browser
+let mainPage
 let failure = null
 try {
   run(['plugin', '--profile', 'web', 'add', `link:${root}`], env)
@@ -400,6 +401,7 @@ try {
   const executablePath = resolveChromium()
   browser = await chromium.launch({ headless: true, ...(executablePath === undefined ? {} : { executablePath }) })
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  mainPage = page
   const slotMounts = []
   page.on('request', (request) => {
     if (!request.url().includes('/token-dash/api/log')) return
@@ -462,19 +464,29 @@ try {
       localStorage.setItem('td:updateCheckedAt', String(Date.now()))
     } catch { /* ignore */ }
   })
-  await page.goto(`${base}/?token=${token}`, { waitUntil: 'domcontentloaded' })
-  await page.evaluate(() => {
-    for (let round = 0; round < 4; round += 1) {
-      const buttons = [...document.querySelectorAll('[role=presentation] button')]
-      const next = buttons.find((button) => /继续|跳过|稍后|关闭/.test(button.textContent ?? ''))
-      if (next === undefined) break
-      next.click()
+  const dismissOnboarding = async () => {
+    for (let round = 0; round < 6; round += 1) {
+      const buttons = page.locator('[role=presentation] button')
+      const count = await buttons.count()
+      let clicked = false
+      for (let index = 0; index < count; index += 1) {
+        const button = buttons.nth(index)
+        const text = (await button.innerText().catch(() => '')) ?? ''
+        if (!/继续|跳过|稍后|关闭/.test(text)) continue
+        await button.click({ force: true, timeout: 2000 }).catch(() => {})
+        clicked = true
+        break
+      }
+      if (!clicked) break
+      await page.waitForTimeout(250)
     }
-  })
-  await page.waitForTimeout(400)
-  await page.evaluate(() => {
-    for (const node of document.querySelectorAll('[role=presentation]')) node.remove()
-  })
+    await page.evaluate(() => {
+      for (const node of document.querySelectorAll('[role=presentation]')) node.remove()
+    })
+  }
+  await page.goto(`${base}/?token=${token}`, { waitUntil: 'domcontentloaded' })
+  await page.waitForTimeout(800)
+  await dismissOnboarding()
   await page.waitForTimeout(200)
 
   const jsClick = (locator) => locator.evaluate((node) => node.click())
@@ -485,7 +497,9 @@ try {
   if (!bodyText.includes('E2E')) {
     // 页面重载会再触发一次启动拍；请求计数只统计最后一次加载的启动拍，避免 4×usage 变成 8。
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForTimeout(2000)
+    await page.waitForTimeout(800)
+    await dismissOnboarding()
+    await page.waitForTimeout(1200)
     summaryRequests = 0
     usageRequests = 0
     prefsRequests = 0
@@ -2189,14 +2203,13 @@ try {
 } catch (error) {
   failure = error
 } finally {
-  if (failure !== null && browser !== undefined) {
+  if (failure !== null) {
     try {
-      const pages = browser.pages()
-      const page = pages[0]
+      const page = mainPage
       if (page !== undefined) {
-        writeFileSync(join(diag, 'failure.txt'), (await page.locator('body').innerText().catch(() => '')) + '\n--- url ---\n' + page.url())
-        writeFileSync(join(diag, 'failure.html'), await page.content())
-        await page.screenshot({ path: join(diag, 'failure.png'), fullPage: true })
+        await page.screenshot({ path: join(diag, 'failure.png'), fullPage: true }).catch(() => {})
+        await page.locator('body').innerText().then((text) => writeFileSync(join(diag, 'failure.txt'), text + '\n--- url ---\n' + page.url())).catch(() => {})
+        await page.content().then((html) => writeFileSync(join(diag, 'failure.html'), html)).catch(() => {})
       }
     } catch { /* ignore diagnostics failures */ }
   }
