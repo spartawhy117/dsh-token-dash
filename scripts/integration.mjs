@@ -465,20 +465,13 @@ try {
     } catch { /* ignore */ }
   })
   const dismissOnboarding = async () => {
-    for (let round = 0; round < 6; round += 1) {
-      const buttons = page.locator('[role=presentation] button')
-      const count = await buttons.count()
-      let clicked = false
-      for (let index = 0; index < count; index += 1) {
-        const button = buttons.nth(index)
-        const text = (await button.innerText().catch(() => '')) ?? ''
-        if (!/继续|跳过|稍后|关闭/.test(text)) continue
-        await button.click({ force: true, timeout: 2000 }).catch(() => {})
-        clicked = true
-        break
-      }
-      if (!clicked) break
-      await page.waitForTimeout(250)
+    // DSH 0.3 可能先出现首次运行 / Preview Notice 弹层；中文与英文环境都要能关掉。
+    for (let round = 0; round < 8; round += 1) {
+      const next = page.locator('button').filter({ hasText: /^(继续|跳过|稍后|关闭|Continue|Skip|Later|Close)$/i }).first()
+      if (await next.count() === 0) break
+      if (!(await next.isVisible().catch(() => false))) break
+      await next.click({ timeout: 2000 }).catch(() => {})
+      await page.waitForTimeout(300)
     }
     await page.evaluate(() => {
       for (const node of document.querySelectorAll('[role=presentation]')) node.remove()
@@ -508,26 +501,28 @@ try {
   assert.match(bodyText, /E2E|标准模式/)
   // 慢 runner 上工作区与会话列表可能晚于首屏出现：显式等目标文案，再做后续点击。
   await page.waitForFunction(() => document.body.innerText.includes('E2E') || document.body.innerText.includes('标准模式'), null, { timeout: 15000 })
-  // DSH 0.3 起先进入工作区选择页；先展开 E2E 工作区，再点会话。
-  const workspace = page.getByText('E2E', { exact: true }).first()
-  await workspace.waitFor({ timeout: 15000 }).catch(() => {})
-  if (await workspace.count() > 0) await workspace.click({ force: true }).catch(() => {})
-  await page.waitForTimeout(1200)
-  // 0.2.2 的侧栏条目只监听真实指针事件：evaluate(node.click) 不会触发 React 的 onPointerDown，P1 就不会挂载。
-  const fixtureLocator = page.getByText('E2E Fixture', { exact: true }).first()
-  await fixtureLocator.waitFor({ timeout: 15000 }).catch(() => {})
-  const fixtureTitle = (await fixtureLocator.count()) > 0 ? 'E2E Fixture' : '未命名'
-  await page.evaluate((title) => {
-    const nodes = [...document.querySelectorAll('*')].filter((node) => (node.textContent ?? '').trim().startsWith(title))
-    const target = nodes[nodes.length - 1]
-    if (target === undefined) return
-    for (let node = target, depth = 0; node !== null && depth < 6; node = node.parentElement, depth += 1) {
-      node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
-      node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-      node.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-      node.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))
+  await dismissOnboarding()
+  // DSH 0.3 起先进入工作区选择页；展开侧栏 E2E 工作区（data-row-key 避免命中页面里的同名面包屑）。
+  const workspaceRow = page.locator('[data-row-key="workspace:ws-e2e"]')
+  await workspaceRow.waitFor({ timeout: 15000 }).catch(() => {})
+  if (await workspaceRow.count() > 0) {
+    if ((await workspaceRow.getAttribute('aria-expanded')) !== 'true') {
+      await workspaceRow.click({ force: true }).catch(() => {})
+      await page.waitForTimeout(600)
     }
-  }, fixtureTitle)
+  }
+  // 会话行可能仍显示默认标题「未命名」或 fixture 的「E2E Fixture」；优先 data-row-key。
+  const sessionRow = page.locator('[data-row-key="session:session-e2e-fixture"]')
+  await sessionRow.waitFor({ timeout: 15000 })
+  // 0.2.2 的侧栏条目只监听真实指针事件：evaluate(node.click) 不会触发 React 的 onPointerDown，P1 就不会挂载。
+  await sessionRow.evaluate((node) => {
+    for (let current = node, depth = 0; current !== null && depth < 4; current = current.parentElement, depth += 1) {
+      current.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      current.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      current.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+      current.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }))
+    }
+  })
   await page.waitForTimeout(1500)
   await pill.waitFor({ timeout: 20000 })
   assert.ok(await pill.isVisible())
