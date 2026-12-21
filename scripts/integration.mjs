@@ -273,6 +273,7 @@ const UPDATE_BASELINE_VERSION = '2.1.0'
 const env = { ...process.env, DSH_HOME: home, TOKEN_DASH_CURRENT_VERSION: UPDATE_BASELINE_VERSION }
 let server
 let browser
+let failure = null
 try {
   run(['plugin', '--profile', 'web', 'add', `link:${root}`], env)
   // 诊断目录 diag 已在启动前创建；以下 fixture 目录均在临时 DSH_HOME 下
@@ -491,12 +492,17 @@ try {
     bodyText = await page.locator('body').innerText()
   }
   assert.match(bodyText, /E2E|标准模式/)
+  // 慢 runner 上工作区与会话列表可能晚于首屏出现：显式等目标文案，再做后续点击。
+  await page.waitForFunction(() => document.body.innerText.includes('E2E') || document.body.innerText.includes('标准模式'), null, { timeout: 15000 })
   // DSH 0.3 起先进入工作区选择页；先展开 E2E 工作区，再点会话。
   const workspace = page.getByText('E2E', { exact: true }).first()
+  await workspace.waitFor({ timeout: 15000 }).catch(() => {})
   if (await workspace.count() > 0) await workspace.click({ force: true }).catch(() => {})
   await page.waitForTimeout(1200)
   // 0.2.2 的侧栏条目只监听真实指针事件：evaluate(node.click) 不会触发 React 的 onPointerDown，P1 就不会挂载。
-  const fixtureTitle = (await page.getByText('E2E Fixture', { exact: true }).count()) > 0 ? 'E2E Fixture' : '未命名'
+  const fixtureLocator = page.getByText('E2E Fixture', { exact: true }).first()
+  await fixtureLocator.waitFor({ timeout: 15000 }).catch(() => {})
+  const fixtureTitle = (await fixtureLocator.count()) > 0 ? 'E2E Fixture' : '未命名'
   await page.evaluate((title) => {
     const nodes = [...document.querySelectorAll('*')].filter((node) => (node.textContent ?? '').trim().startsWith(title))
     const target = nodes[nodes.length - 1]
@@ -2180,8 +2186,23 @@ try {
   } else {
     console.log('[integration] L4 live sampling skipped (set TOKEN_DASH_E2E_LIVE=1 to enable)')
   }
+} catch (error) {
+  failure = error
 } finally {
+  if (failure !== null && browser !== undefined) {
+    try {
+      const pages = browser.pages()
+      const page = pages[0]
+      if (page !== undefined) {
+        writeFileSync(join(diag, 'failure.txt'), (await page.locator('body').innerText().catch(() => '')) + '\n--- url ---\n' + page.url())
+        writeFileSync(join(diag, 'failure.html'), await page.content())
+        await page.screenshot({ path: join(diag, 'failure.png'), fullPage: true })
+      }
+    } catch { /* ignore diagnostics failures */ }
+  }
   await browser?.close().catch(() => {})
   stopTree(server?.child)
   if (!keep) rmSync(home, { recursive: true, force: true })
+  if (failure !== null) throw failure
 }
+
