@@ -400,7 +400,7 @@ try {
 
   const executablePath = resolveChromium()
   browser = await chromium.launch({ headless: true, ...(executablePath === undefined ? {} : { executablePath }) })
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' })
   mainPage = page
   const slotMounts = []
   page.on('request', (request) => {
@@ -2063,7 +2063,7 @@ try {
   assert.equal(await board.getByTestId('token-dash-update-confirm').count(), 0, 'confirm bar must no longer exist')
   assert.equal(await board.getByRole('button', { name: '立即更新' }).count(), 0, 'immediate-update button must no longer exist')
   // 用独立页签验证，避免与上方的 available 态互相覆盖（同一按钮状态存在竞态）。
-  const failPage = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  const failPage = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' })
   try {
     await failPage.addInitScript(() => {
       try { localStorage.clear(); localStorage.setItem('td:updateStartupDelay', '300') } catch { /* ignore */ }
