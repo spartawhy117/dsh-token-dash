@@ -1,6 +1,6 @@
 # 第三方参考
 
-仅用于本地研究 provider / 用量 / 计价实现，不参与构建，不提交源码。
+仅用于本地研究 provider / 用量 / 计价实现与 CI 工作流写法，不参与构建，不提交源码。
 
 | 目录 | 仓库 | 重点 | 后端设计文档 |
 |---|---|---|---|
@@ -14,6 +14,16 @@
 - 可采纳项见 `docs/checklist/archived/ui-reference-checklist.md`（UI 形态与全量状态）、`docs/checklist/archived/backend-capability-checklist.md`（宿主输出契约）。
 - `docs/reference/images/` 只留历史参考图，生成仓库的后端文档不依赖图片。
 - 已移除的本地 clone（不再列于上表）：`cc-switch`、`dsh-armory`、`dsh-cockpit`、`dsh-cost-dashboard`、`dsh-quota-dashboard`、`dsh-spend`、`dsh-stats-panel`、`dsh-token-usage-leeman`、`dsh-quota`、`openusage`、`claude-usage-tracker`、`pane`、`ccusage`、`claude-code-usage-monitor`。
+
+## CI 工作流参考（本地）
+
+2026-12-21 以 `git clone --depth 1` 拉取，用于研究 GitHub Actions 的拆分、触发条件与发布前校验，不参与构建：
+
+| 目录 | 仓库 | HEAD | 重点 |
+|---|---|---|---|
+| `third-party/dsh-computer-use-win` | `Yu-tao-Li/dsh-computer-use-win` | `1c075bb` | `ci.yml` 用 `workflow_call` 供 `release.yml` 复用；windows-latest 真实桌面分片矩阵与宿主版本矩阵；`release.yml` 走 Trusted Publishing |
+| `third-party/Argus` | `Ray-lea/Argus` | `ba6eb76` | `check.yml` 只在 PR / 手动 / `workflow_call` 触发；action 固定到 commit SHA；把 `pnpm check` 拆成可定位失败的独立步骤；`release.yml` 串联签名与发布 |
+| `third-party/irori` | `irori-app/irori` | `1fc8a4b` | 按路径过滤选测（`ci_changes.py` / `ci_affected.py`）；PR gate 与多平台发布、签名、provenance 链路 |
 
 ## 截图索引（本地）
 

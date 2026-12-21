@@ -12,14 +12,21 @@ on:
 
 permissions:
   contents: read
-  id-token: write # npm provenance / OIDC 必需
 
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  # 发布前先跑 ci.yml：Node 20 / 24 单测与 tarball 内容校验。
+  verify:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: verify
+    permissions:
+      contents: read
+      id-token: write # npm provenance / OIDC 必需
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

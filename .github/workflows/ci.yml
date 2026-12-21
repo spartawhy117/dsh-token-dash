@@ -1,0 +1,38 @@
+# PR / 手动 / 发布复用：L1 单测（Node 20 与 24）+ tarball 内容校验。
+# 单测零第三方依赖，不安装 npm 包；E2E 依赖本机已装的 DSH 桌面程序，不在托管 runner 上跑。
+name: ci
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  # workflow_call 时 github.workflow 是调用方名字：publish 与 release 同时触发时
+  # 两条验证各跑各的，不互相排队；PR 上的同名 workflow 仍按 PR 编号取消旧运行。
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      # test/unit 只 import node: 内置模块与仓库相对路径，不需要 node_modules。
+      - name: Unit tests
+        run: npm test
+      # 实际 npm pack 出 tarball（落在系统临时目录）并按发布契约校验内容。
+      - name: Verify tarball contents
+        run: npm run check:pack

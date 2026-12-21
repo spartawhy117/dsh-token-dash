@@ -62,7 +62,7 @@
 ### 5.1 提交前
 
 1. 更新相关文档：plan / checklist / design / README，以改动范围为准。
-2. 执行受影响验证：L1 `npm test`；涉及 UI 或宿主链路时加 `npm run e2e`。
+2. 执行受影响验证：L1 `npm test`；涉及 UI 或宿主链路时加 `npm run e2e`；改动打包清单或需要核对发布产物时用 `npm run check:pack`（系统临时目录打包，不写 `build/`）。
 3. 仅当用户显式要求本地打包或发布时执行 `npm run pack`，并核对 tarball 内容。
 4. 确认无 `.tmp/`、`build/`、真实会话或凭证进入提交。
 5. `commit` + `push`；用户说“提交”默认含推送，除非明确“只本地提交”。

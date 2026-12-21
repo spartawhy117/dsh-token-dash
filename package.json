@@ -57,6 +57,7 @@
     "preview:publish": "node tools/preview/render.mjs --publish",
     "icon": "node tools/mock/icon.mjs",
     "pack": "node -e \"require('fs').mkdirSync('build',{recursive:true})\" && npm pack --pack-destination build",
+    "check:pack": "node scripts/check-pack.mjs",
     "prepublishOnly": "npm test"
   },
   "dsh": {

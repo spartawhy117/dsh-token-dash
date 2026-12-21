@@ -35,8 +35,8 @@
 5. **测试**：`npm test`（L1）+ `npm run e2e` 全绿。
 6. **提交**：`git add -A && git commit -m "chore: release X.Y.Z" && git push`；确认无 `.tmp/`、`build/`、凭证。
 7. **打 tag**：`git tag -a vX.Y.Z -m "X.Y.Z" && git push origin vX.Y.Z`。自动触发：
-   - `release.yml`：pack → 从 CHANGELOG 按版本生成 notes → 建 Release + tarball
-   - `publish.yml`：校验 tag/版本 → L1 → `npm publish --provenance`（OIDC）
+   - `release.yml`：先 `verify`（复用 `ci.yml`：Node 20 / 24 单测 + tarball 校验）→ pack → 从 CHANGELOG 按版本生成 notes → 建 Release + tarball
+   - `publish.yml`：先 `verify`（同上）→ 校验 tag/版本 → L1 → `npm publish --provenance`（OIDC）
    - 易错点：tag 必须与 `package.json` 一致；`-local` 版本禁止打 tag。
 8. **核验**：
    - `npm view dsh-token-dash dist-tags --json` 的 `latest` 必须是 X.Y.Z；npm 处理可能延迟数分钟，轮询。

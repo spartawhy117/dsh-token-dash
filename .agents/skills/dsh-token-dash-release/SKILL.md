@@ -70,7 +70,7 @@ description: 管理 dsh-token-dash 的本地构建草稿（CHANGELOG local 块�
 4. 运行 `npm test` 与 `npm run e2e`；全绿后 `npm run pack`，确认 `build/dsh-token-dash-<version>.tgz`。
 5. 提交：`git add -A && git commit -m "chore: release <version>"`，推送 `main`。
 6. 创建并推送 tag：`git tag -a v<version> -m "<version>" && git push origin v<version>`。
-7. 等待两个 workflow 成功：`gh run watch <id> --exit-status`（`release` 与 `publish`）。
+7. 等待两个 workflow 成功：`gh run watch <id> --exit-status`（`release` 与 `publish`；两者都先执行 `verify` 复用 `ci.yml` 的 Node 20 / 24 单测与 tarball 校验）。
 8. 核验 npm：`npm view dsh-token-dash dist-tags --json` 的 `latest` 必须是 <version>；npm 处理可能延迟数分钟，轮询而非立即判定失败。
 9. 核验 GitHub Release：`gh release view v<version> --json body,assets`。body 必须等于 CHANGELOG 对应正式块；assets 必须含 `dsh-token-dash-<version>.tgz`。
 10. body 为空、缺失或与 CHANGELOG 不一致时立即修复：
