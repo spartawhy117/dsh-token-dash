@@ -2,7 +2,7 @@
 
 > 状态：待归档<br>
 > 创建时间：2026-12-25<br>
-> 更新时间：2026-12-26（迭代 8：2.9.0 单测、集成、pack 清单与正式 tarball 全部通过；进入提交和发布）<br>
+> 更新时间：2026-12-26（迭代 9：2.9.0 已发布；Node 20 / 24、Windows DSH 集成、npm latest 与 GitHub Release 均核验通过）<br>
 > 关联逻辑根：`dsh-token-dash`（`index.js` / `src/` / `client.js` / `docs/`）<br>
 > 排查日志前缀：`[TD:provider]` / `[TD:vm]` / `[TD:adapter.*]`<br>
 > 关联资料：[`multi-account-design.md`](../../multi-account-design.md)（现状 / 目标标准流程图、三处差异与安全网，本文不重复）<br>
@@ -21,7 +21,7 @@
 - **宿主路由发现面已存在**：`readActiveProviders`（`llm.listProviders()`）+ `readCustomProfiles`（`settings.describe({ redactSecrets: true })` + `llm.listConfigurableProviders()`，旧宿主回退 `llm-pi-ai` 字典）已能给出活跃路由的 `baseURL` / `apiKeyEnv` / `displayName`；本机 DSH 0.3.0-rc.5。
 - **第二账号必然带 `baseURL`**：`dsh-llm-pi-ai` 规定只有路由名恰为内置 provider 才能继承端点，其余 key 必须自报 `api` / `baseURL` / `models`；内置名 `opencode-go` 已被主账号占用，所以额外账号一定带 `baseURL`——主机派生有输入。
 - **UI 实现**：P1/P2 用 VM 选中字段显示活动账号；P3/P4 按 `family` 相邻分组；P4 以 family 短名和稳定 `accountIndex` 形成 `OC` / `OC2` 等名称，VM 全名仍用于 `title` / `aria-label`。
-- **本轮进度**：多账号实现、单测和 DSH + Playwright integration 均通过；`npm test` 为 343/343，`check:pack` 通过。2.9.0 正式 CHANGELOG、README、tarball 与 Release notes 已准备并通过校验；提交、tag 和发布 workflow 待完成。
+- **本轮进度**：多账号实现、单测和 DSH + Playwright integration 均通过；最终 `npm test` 为 344/344，npm 12.2.3 下也通过。2.9.0 已推送 main、tag `v2.9.0`，release workflow `51824596638` 全绿；npm latest、GitHub Release 正文和 tarball 附件均已核验。
 
 ### 已冻结端点与边界
 
@@ -179,10 +179,10 @@ DSH 输出不渲染 mermaid，故本节只留概览与节点表；现状 / 目�
 | CHG-04 | 已实施 | `src/pricing.js` | family resolver 回退；override 优先级为账号 → family → model |
 | CHG-05 | 已实施 | `index.js` | registry 与 snapshots 由单一发布点替换；Summary / Usage / reprice 捕获已发布视图；手动 refresh 按账号更新并保留派生 stale 窗口 |
 | CHG-06 | 已实施 | `client.js` | family 短名加稳定序号；P3 / P4 family 相邻；title / aria 保留 VM 全名 |
-| CHG-07 | 已通过 | `test/unit/*.test.mjs`、`scripts/integration.mjs` | 343/343 单测通过；DSH + Playwright integration 通过，含 P1/P2 活动账号与 P3/P4 相邻分组 |
+| CHG-07 | 已通过 | `test/unit/*.test.mjs`、`scripts/integration.mjs` | 344/344 单测通过；DSH + Playwright integration 通过，含 P1/P2 活动账号与 P3/P4 相邻分组 |
 | CHG-08 | 已完成 | `docs/design.md`、`README.md`、`README.en.md`、`docs/ui-design.md`、本文及 `docs/multi-account-design.md` | 已回写架构边界、用户说明与 P4 短名规则 |
 
-> 代码、文档、单测与集成验收均完成；2.9.0 正式打包与发布继续中。
+> 代码、文档、单测、集成验收与 2.9.0 正式发布均完成；本方案状态为待归档。
 
 ### 3.1 实际落点与施工证据
 
@@ -373,9 +373,9 @@ export function accountFamilyOf(id, registry) {
 | 3A · 记账与 VM（CHG-03） | 已按显式设置 / 当前快照判形态；VM 输出 family 与序号 | 顺序 1；曾与阶段 2 并行 | 遗留 stamp 不污染、无快照按 api、主账号默认行兼容；单测通过 |
 | 3B · 价格与客户端（CHG-04 / CHG-06） | 已按账号 → family → model 回退；P3 / P4 相邻并稳定编号 | 顺序 1；曾与阶段 2 / 3A 并行 | OC / OC2、active selection、title / aria、排序断言通过 |
 | 4 · 宿主接线（CHG-05） | 已原子发布 candidate registry 与 snapshots；manual refresh 保留有效 stale evidence | 阶段 2、3A、3B | `/summary` / `/providers/refresh` 使用同一 registry；host-probe 测试通过 |
-| 5 · 全量验证（CHG-07） | 已跑全量单测与 DSH / Playwright 集成 | 阶段 4 | `npm test` 343/343；`npm run test:integration` 通过；L4 live sampling 按脚本策略跳过 |
+| 5 · 全量验证（CHG-07） | 已跑全量单测与 DSH / Playwright 集成 | 阶段 4 | `npm test` 344/344；`npm run test:integration` 通过；L4 live sampling 按脚本策略跳过 |
 | 6 · 文档同步（CHG-08） | 已更新架构、README 中英文、UI 设计与流程稿 | 阶段 5 | 文档只描述当前实现与已证实端点，方案稿标记为已落地 |
-| 7 · 正式构建 / 发布 | `npm run pack` 生成 `dsh-token-dash-2.9.0.tgz`；`check:pack` 与 Release notes 生成通过 | 阶段 6 | 26 文件；正式提交、tag 与 release workflow 待完成 |
+| 7 · 正式构建 / 发布 | `npm run pack` 生成正式包；workflow `51824596638` 发布成功 | 阶段 6 | `v2.9.0`、npm latest `2.9.0`、Release 正文与 tarball asset 均核验通过 |
 
 **并行边界**：阶段 2、3A、3B 在阶段 1 冻结 `AccountRegistry` / SummaryVM / family resolver 契约后可并行；各自拥有不重叠的文件写区并包含模块单测。阶段 2 的账号清单与取数不可拆分。阶段 4 由单一集成人员负责 `index.js`，不得与其他代理并行改写；阶段 5 起串行进行。
 
@@ -392,13 +392,13 @@ export function accountFamilyOf(id, registry) {
 - `BND-07`：主账号探测顺序、凭据优先级、展示字段不变；未派生路由行为不变。
 - `BND-08`：不新增第 10 家、不做通用多租户、不做账号级 UI 管理。
 
-## 五、验收要点（代码、合成集成与 desktop 安装已通过）
+## 五、验收要点（代码、合成集成、desktop 安装与 2.9.0 正式发布已通过）
 
 | 项 | 来源 | 验证方式 | 结果 |
 |---|---|---|---|
 | `opencode-go` 与 `opencode-go2` 独立窗口 / cache / failure；失败账号无新快照且不走 Sub2API | REQ-01 / REQ-04 / REQ-09 | adapters 单测；integration 合成双账号 | 通过：独立 cache 与失败隔离、无 Sub2API probe |
 | 零配置发现账号；prefs 与设置结构不变 | REQ-02 / BND-04 | accounts/core 单测；源码 diff | 通过：无新增 prefs 键 / UI 控件 |
-| 主账号与未派生路由回归 | REQ-03 / REQ-09 / BND-07 | `npm test` | 通过：343/343 |
+| 主账号与未派生路由回归 | REQ-03 / REQ-09 / BND-07 | `npm test` | 通过：344/344 |
 | 派生账号只用 route ref；Kimi Coding routeHost 与 Moonshot balance host 分离 | REQ-04 / CHG-01 | accounts / adapters 单测 | 通过：独立 ref 与同 host quota 断言通过 |
 | 缺凭据 / 无窗口不出新订阅证据；旧 `providerKinds` 不生效；旧成功窗口 stale 保留 | REQ-05 / REQ-09 / RSK-01 | core / adapters / host-probe 单测 | 通过：含 manual refresh stale contract |
 | `opencode-go2` 按 family 计价、USD，预算按账号 | REQ-06 | core / usage / providers-vm 单测 | 通过：账号 / family fallback 回归通过 |
@@ -409,7 +409,7 @@ export function accountFamilyOf(id, registry) {
 | 派生账号 ≤5，按稳定 id 截断 | 2.3 数量上限 | adapters 单测 | 通过 |
 | Unit / integration / syntax / whitespace | 全局质量门槛 | `npm test`、`npm run test:integration`、`node --check`、`git diff --check` | 通过；L4 live sampling 按 integration 脚本默认策略跳过 |
 
-验证命令：`npm test`；涉及宿主与 UI 时 `npm run test:integration`（旧别名 `npm run e2e`）。本轮结果已在 2026-12-26 回填；`2.9.0` 正式 tarball 与 Release notes 已生成，正式发布 workflow 待完成。
+验证命令：`npm test`；涉及宿主与 UI 时 `npm run test:integration`（旧别名 `npm run e2e`）。本轮结果已在 2026-12-26 回填；`2.9.0` 已发布并核验 npm / GitHub Release。
 
 ## 七、日志速查
 
