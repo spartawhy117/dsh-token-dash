@@ -78,6 +78,15 @@ export function findPackProblems(pack, expectedFiles) {
   return problems
 }
 
+/** npm pack --json returns an array in older npm and a single object in npm 12. */
+export function firstPackMetadata(result) {
+  const pack = Array.isArray(result) ? result[0] : result
+  if (pack === undefined || pack === null || typeof pack !== 'object') {
+    throw new Error('npm pack --json 未返回有效的 tarball metadata')
+  }
+  return pack
+}
+
 /** 找到当前 Node 自带的 npm CLI；找不到时退回 PATH 上的 npm。 */
 export function npmInvocation() {
   const fromEnv = process.env.npm_execpath
@@ -110,7 +119,7 @@ function main() {
       [...npm.args, 'pack', '--json', '--ignore-scripts', '--pack-destination', scratch],
       { cwd: ROOT, encoding: 'utf8', shell: npm.shell === true, stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    const pack = JSON.parse(stdout)[0]
+    const pack = firstPackMetadata(JSON.parse(stdout))
     const problems = findPackProblems(pack, expected)
     if (problems.length > 0) {
       console.error(`[check-pack] tarball ${pack.filename} 未通过：`)

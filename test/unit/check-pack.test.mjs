@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { collectExpectedFiles, findPackProblems, npmInvocation } from '../../scripts/check-pack.mjs'
+import { collectExpectedFiles, findPackProblems, firstPackMetadata, npmInvocation } from '../../scripts/check-pack.mjs'
 
 const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
 const pkgName = manifest.name
@@ -29,7 +29,7 @@ test('真实 tarball 与 package.json#files 契约一致', () => {
       [...npm.args, 'pack', '--json', '--ignore-scripts', '--pack-destination', scratch],
       { encoding: 'utf8', shell: npm.shell === true, stdio: ['ignore', 'pipe', 'pipe'] },
     )
-    const pack = JSON.parse(stdout)[0]
+    const pack = firstPackMetadata(JSON.parse(stdout))
     const expected = collectExpectedFiles(process.cwd(), manifest)
     assert.deepEqual(findPackProblems(pack, expected), [])
     const paths = pack.files.map((file) => file.path)
@@ -41,6 +41,14 @@ test('真实 tarball 与 package.json#files 契约一致', () => {
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
+})
+
+test('findPackProblems 接受 npm pack JSON 对象或数组输出', () => {
+  const expected = new Set(['package.json', 'index.js'])
+  const pack = packOf(['package.json', 'index.js'])
+  assert.deepEqual(findPackProblems(firstPackMetadata(pack), expected), [])
+  assert.deepEqual(findPackProblems(firstPackMetadata([pack]), expected), [])
+  assert.throws(() => firstPackMetadata([]), /未返回有效的 tarball metadata/)
 })
 
 test('collectExpectedFiles 展开 files 中的目录并带上 package.json', () => {
