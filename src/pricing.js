@@ -31,6 +31,8 @@ let persistCatalog = null
 let overrides = new Map()
 /** `(providerId) => 'CNY' | 'USD'`; declared prefs first, registry as fallback. */
 let currencyOf = (providerId) => providerCurrency(providerId)
+/** `(providerId) => family`; set by `configurePricing` (derived AccountRegistry lookup). */
+let familyOf = (providerId) => normalizeProvider(providerId)
 
 /** Prices are per million tokens in both the community feed and the bundled catalog. */
 function effectivePrices(entry, ts) {
@@ -50,6 +52,12 @@ function overrideQuote(modelId, providerId) {
   if (overrides.size === 0) return null
   const byProvider = overrides.get(`${providerId}:${modelId}`)
   if (byProvider !== undefined) return byProvider
+  // 派生账号：account:model → family:model → model
+  const family = familyOf(providerId)
+  if (family !== providerId) {
+    const byFamily = overrides.get(`${family}:${modelId}`)
+    if (byFamily !== undefined) return byFamily
+  }
   return overrides.get(modelId) ?? null
 }
 
@@ -159,6 +167,7 @@ export function configurePricing(input = {}) {
   }
   overrides = next
   if (typeof input.currencyOf === 'function') currencyOf = input.currencyOf
+  if (typeof input.familyOf === 'function') familyOf = input.familyOf
   if (typeof input.persistCatalog === 'function') persistCatalog = input.persistCatalog
 }
 
@@ -317,5 +326,6 @@ export function resetPricingForTests() {
   routerFetchedAt = null
   overrides = new Map()
   currencyOf = (providerId) => providerCurrency(providerId)
+  familyOf = (providerId) => normalizeProvider(providerId)
   persistCatalog = null
 }

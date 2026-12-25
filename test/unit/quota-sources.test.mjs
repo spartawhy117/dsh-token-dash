@@ -105,6 +105,33 @@ test('MiniMax：1004 归 auth，其它业务码归 business，无 general 桶不
   assert.deepEqual(parseMiniMaxRemains(null).windows, [])
 })
 
+test('MiniMax：公开端点返回 used_percent 字段（新格式），与旧 remaining 格式并存', () => {
+  // 公开 API /backend/account/token_plan/remains_percent 的响应形状：已用百分比直接给出，无 remaining 字段
+  const parsed = parseMiniMaxRemains({
+    base_resp: { status_code: 0 },
+    model_remains: [{
+      model_name: 'general',
+      end_time: 1796400000,
+      weekly_end_time: 1796800000,
+      current_interval_status: 1,
+      current_interval_used_percent: 30,
+      current_interval_remaining_percent: 99,
+      current_weekly_status: 1,
+      current_weekly_used_percent: 12.5,
+      current_weekly_remaining_percent: 99,
+    }],
+  })
+  assert.deepEqual(parsed.windows.map((item) => [item.key, item.usedPercent]), [['5h', 30], ['week', 12.5]])
+  assert.equal(parsed.windows[0].resetAt, 1796400000000)
+  assert.equal(parsed.windows[0].source, 'official')
+  // status=2 仍强制 100%，status=3 仍不出窗
+  const exhausted = parseMiniMaxRemains({ model_remains: [{ model_name: 'general', current_interval_status: 2, current_interval_used_percent: 30, current_weekly_status: 3 }] })
+  assert.deepEqual(exhausted.windows.map((item) => item.usedPercent), [100])
+  // 旧响应（只有 remaining 百分比）继续按 100 - remaining 解析
+  const legacy = parseMiniMaxRemains({ model_remains: [{ model_name: 'general', current_interval_status: 1, current_interval_remaining_percent: 70, end_time: 1796400000000 }] })
+  assert.deepEqual(legacy.windows.map((item) => item.usedPercent), [30])
+})
+
 test('MiniMax：按量余额取 available_amount，缺字段记 error 不写 0', () => {
   assert.equal(parseMiniMaxBalance({ available_amount: 12.3 }).balance.amount, 12.3)
   assert.equal(parseMiniMaxBalance({ available_amount: 12.3 }).balance.status, 'ok')
@@ -123,8 +150,19 @@ test('源表：minimax 订阅、双区域、hint/keyKinds/余额端点齐全', (
   assert.deepEqual(Object.keys(minimax.quota.regions), ['cn', 'global'])
   assert.equal(minimax.quota.regions.cn.currency, 'CNY')
   assert.equal(minimax.quota.regions.global.currency, 'USD')
-  assert.match(minimax.quota.regions.cn.urls[0], /www\.minimax\.cn\/v1\/token_plan\/remains/)
+  assert.equal(minimax.quota.regions.cn.urls[0], 'https://api.minimax.cn/backend/account/token_plan/remains_percent')
+  assert.equal(minimax.quota.regions.global.urls[0], 'https://api.minimax.io/backend/account/token_plan/remains_percent')
   assert.match(minimax.quota.regions.cn.balanceUrl, /query_balance/)
+  // routeHosts 与 quota 端点分开声明：只放经 0B 确认的 host，不把 bigmodel.cn 等别名当派生 host
+  assert.deepEqual(minimax.routeHosts, [{ host: 'api.minimax.cn', region: 'cn' }, { host: 'api.minimax.io', region: 'global' }])
+  const zhipu = PROVIDER_SOURCES.find((source) => source.id === 'zhipu')
+  assert.deepEqual(zhipu.routeHosts.map((item) => item.host), ['open.bigmodel.cn', 'api.z.ai'])
+  const moonshot = PROVIDER_SOURCES.find((source) => source.id === 'moonshot')
+  assert.deepEqual(moonshot.routeHosts.map((item) => item.host), ['api.kimi.com', 'api.kimi.ai'])
+  assert.equal(moonshot.routeHosts.some((item) => item.host.includes('moonshot')), false)
+  const opencode = PROVIDER_SOURCES.find((source) => source.id === 'opencode-go')
+  assert.equal(opencode.routeHosts[0].pathIncludes, '/go/')
+  assert.equal(PROVIDER_SOURCES.find((source) => source.id === 'command-code').routeHosts[0].host, 'api.commandcode.ai')
   assert.equal(minimax.quota.probeTimeoutMs, 4000)
   assert.deepEqual(minimax.quota.keyKinds, [['sk-cp-', 'subscription'], ['sk-api-', 'paygo']])
 })

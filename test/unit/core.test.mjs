@@ -718,3 +718,289 @@ test('SummaryVM 兜底：两者皆 false 归一 showPill = true；非法 sidebar
   assert.equal(summary.showSidebarQuota, false)
   assert.equal(summary.sidebarQuotaMode, 'all')
 })
+
+// ---------------------------------------------------------------------------
+// 多账号：AccountRegistry 契约（与 src/accounts.js 同形，测试内手写避免依赖）
+// ---------------------------------------------------------------------------
+const accountRegistry = (accounts) => {
+  const byId = Object.fromEntries(accounts.map((account) => [account.id, account]))
+  return Object.freeze({
+    accounts: Object.freeze(accounts.map((account) => Object.freeze(account))),
+    byId: Object.freeze(byId),
+    derivedIds: Object.freeze(accounts.filter((account) => account.primary === false).map((account) => account.id)),
+    skips: Object.freeze([]),
+  })
+}
+const DERIVED = accountRegistry([
+  { id: 'opencode-go', family: 'opencode-go', primary: true },
+  { id: 'opencode-go2', family: 'opencode-go', primary: false },
+  { id: 'zhipu', family: 'zhipu', primary: true },
+])
+// opencode-go 家族默认订阅（canBeSubscription=true）；显式 api 才能产出预算 / 计费行
+const API_MODE = { billingModes: { 'opencode-go': 'api' } }
+
+test('resolveProviderKind 多账号：显式 billingModes 账号键优先于 family 键，派生无证据落 api', () => {
+  const state = { providerKinds: {} }
+  // 账号键 > family 键
+  assert.equal(
+    resolveProviderKind(state, { billingModes: { 'opencode-go2': 'api', 'opencode-go': 'subscription' } }, 'opencode-go2', undefined, DERIVED),
+    'api',
+  )
+  // 只有 family 键时派生账号继承
+  assert.equal(
+    resolveProviderKind(state, { billingModes: { 'opencode-go': 'api' } }, 'opencode-go2', { mode: 'subscription' }, DERIVED),
+    'api',
+  )
+  // 派生账号：当前快照 mode（含同进程 stale 保留的正向证据）优先于「落 api」
+  assert.equal(
+    resolveProviderKind(state, { billingModes: {} }, 'opencode-go2', { mode: 'subscription', _stale: true }, DERIVED),
+    'subscription',
+  )
+  assert.equal(
+    resolveProviderKind(state, { billingModes: {} }, 'opencode-go2', { mode: 'unknown' }, DERIVED),
+    'api',
+  )
+})
+
+test('resolveProviderKind 多账号：派生账号忽略持久化 providerKinds，主账号保留原 stamp 链', () => {
+  const state = { providerKinds: { 'opencode-go2': 'subscription', zhipu: 'api' } }
+  // 历史遗留的派生 stamp 不参与判定 → 无快照证据落 api
+  assert.equal(resolveProviderKind(state, { billingModes: {} }, 'opencode-go2', undefined, DERIVED), 'api')
+  assert.equal(resolveProviderKind(state, { billingModes: {} }, 'opencode-go2', { mode: 'unknown' }, DERIVED), 'api')
+  // 主账号继续沿用 stamp
+  assert.equal(resolveProviderKind(state, { billingModes: {} }, 'zhipu', undefined, DERIVED), 'api')
+  // 主账号无 stamp 时走 registry family 兜底
+  assert.equal(resolveProviderKind({ providerKinds: {} }, { billingModes: {} }, 'zhipu', undefined, DERIVED), 'subscription')
+  // 非派生 unknown id 的 registry 兜底仍按 family（未知 → api）
+  assert.equal(resolveProviderKind({ providerKinds: {} }, { billingModes: {} }, 'tencent', undefined, DERIVED), 'api')
+  // 派生账号显式 api 可覆盖快照的 subscription
+  assert.equal(
+    resolveProviderKind(state, { billingModes: { 'opencode-go2': 'api' } }, 'opencode-go2', { mode: 'subscription' }, DERIVED),
+    'api',
+  )
+})
+
+test('stampProviderKinds 跳过 registry.derivedIds，主账号照常固化', () => {
+  const state = emptyState()
+  const changed = stampProviderKinds(state, [
+    { id: 'opencode-go2', mode: 'subscription' },
+    { id: 'opencode-go', mode: 'subscription' },
+    { id: 'zhipu', mode: 'api' },
+  ], DERIVED)
+  assert.equal(changed, true)
+  assert.equal(state.providerKinds['opencode-go2'], undefined)
+  assert.equal(state.providerKinds['opencode-go'], 'subscription')
+  assert.equal(state.providerKinds.zhipu, 'api')
+  assert.equal(stampProviderKinds(state, [{ id: 'opencode-go2', mode: 'subscription' }], DERIVED), false)
+})
+
+test('SummaryVM 多账号：family / accountIndex 只读编号稳定，主账号为 1', () => {
+  const now = new Date(2026, 11, 15, 10, 0, 0).getTime()
+  const state = emptyState()
+  const info = [
+    { id: 'opencode-go', name: 'OpenCode Go', kind: 'subscription', currency: 'USD' },
+    { id: 'opencode-go2', family: 'opencode-go', name: 'OpenCode Go 2', kind: 'subscription', currency: 'USD' },
+    { id: 'zhipu', kind: 'subscription', currency: 'CNY' },
+  ]
+  const summary = buildSummary(state, { budgets: {} }, now, info, 'opencode-go2', null, DERIVED)
+  const byId = Object.fromEntries(summary.providers.map((item) => [item.id, item]))
+  assert.equal(byId['opencode-go'].family, 'opencode-go')
+  assert.equal(byId['opencode-go'].accountIndex, 1)
+  assert.equal(byId['opencode-go2'].family, 'opencode-go')
+  assert.equal(byId['opencode-go2'].accountIndex, 2)
+  assert.equal(byId.zhipu.family, 'zhipu')
+  assert.equal(byId.zhipu.accountIndex, 1)
+  assert.equal(summary.currentProviderId, 'opencode-go2')
+  assert.equal(summary.activeProviderId, 'opencode-go2')
+  // 无 registry 时仍给出 family = id、accountIndex = 1（主账号零回归）
+  const plain = buildSummary(emptyState(), { budgets: {} }, now, [{ id: 'zhipu', kind: 'subscription', currency: 'CNY' }])
+  assert.equal(plain.providers[0].family, 'zhipu')
+  assert.equal(plain.providers[0].accountIndex, 1)
+})
+
+test('SummaryVM 多账号：派生 id 字典序早于 family 时主账号仍为 1，派生从 2 稳定编号', () => {
+  const now = new Date(2026, 11, 15, 10, 0, 0).getTime()
+  // 'opencode-go-alt' < 'opencode-go2' < 'opencode-go' 的字典序对照：
+  // 'opencode-go' 是 family id，任意用户路由 id（如 'opencode-go-alt'）可排在它前面。
+  const registry = accountRegistry([
+    { id: 'opencode-go', family: 'opencode-go', primary: true },
+    { id: 'opencode-go-alt', family: 'opencode-go', primary: false },
+    { id: 'opencode-go2', family: 'opencode-go', primary: false },
+  ])
+  const info = [
+    { id: 'opencode-go', kind: 'subscription', currency: 'USD' },
+    { id: 'opencode-go-alt', family: 'opencode-go', kind: 'subscription', currency: 'USD' },
+    { id: 'opencode-go2', family: 'opencode-go', kind: 'subscription', currency: 'USD' },
+  ]
+  const summary = buildSummary(emptyState(), { budgets: {} }, now, info, null, null, registry)
+  const byId = Object.fromEntries(summary.providers.map((item) => [item.id, item]))
+  // 主账号固定 1（不受 'opencode-go-alt' 字典序影响）
+  assert.equal(byId['opencode-go'].accountIndex, 1)
+  // 其余派生账号按 id 稳定排序，从 2 开始
+  assert.equal(byId['opencode-go-alt'].accountIndex, 2)
+  assert.equal(byId['opencode-go2'].accountIndex, 3)
+  // 主账号切到选卡也不改变序号
+  const activeDerived = buildSummary(emptyState(), { budgets: {} }, now, info, 'opencode-go-alt', null, registry)
+  const activeById = Object.fromEntries(activeDerived.providers.map((item) => [item.id, item]))
+  assert.equal(activeById['opencode-go'].accountIndex, 1)
+  assert.equal(activeById['opencode-go-alt'].accountIndex, 2)
+})
+
+test('SummaryVM 多账号：billingModes hide 账号键与 family 键均生效', () => {
+  const now = new Date(2026, 11, 15, 10, 0, 0).getTime()
+  const info = [
+    { id: 'opencode-go', kind: 'subscription', currency: 'USD' },
+    { id: 'opencode-go2', family: 'opencode-go', kind: 'subscription', currency: 'USD' },
+    { id: 'zhipu', kind: 'subscription', currency: 'CNY' },
+  ]
+  const hideAccount = buildSummary(emptyState(), { billingModes: { 'opencode-go2': 'hide' }, budgets: {} }, now, info, null, null, DERIVED)
+  assert.deepEqual(hideAccount.providers.map((p) => p.id).sort(), ['opencode-go', 'zhipu'])
+  // family 键 hide 覆盖同 family 全部账号（含主账号）
+  const hideFamily = buildSummary(emptyState(), { billingModes: { 'opencode-go': 'hide' }, budgets: {} }, now, info, null, null, DERIVED)
+  assert.deepEqual(hideFamily.providers.map((p) => p.id), ['zhipu'])
+  // usage 通道同口径
+  const state = emptyState()
+  const day = new Date(2026, 11, 14, 10, 0, 0).getTime()
+  addRecord(state, { ts: day, provider: 'opencode-go2', model: 'deepseek-v4.1-flash', input: 1_000_000, output: 0 })
+  const usage = buildUsage(state, { billingModes: { 'opencode-go': 'hide' } }, 'all', now, info, DERIVED)
+  assert.equal(usage.models.some((m) => m.providerId === 'opencode-go2'), false)
+})
+
+test('SummaryVM 多账号：providerCurrency / budgets 账号键优先，family 键回退', () => {
+  const now = new Date(2026, 11, 15, 10, 0, 0).getTime()
+  const info = [
+    { id: 'opencode-go', kind: 'subscription', currency: 'USD' },
+    { id: 'opencode-go2', family: 'opencode-go', kind: 'subscription', currency: 'USD' },
+    { id: 'zhipu', kind: 'api', currency: 'CNY' },
+  ]
+  // 账号键 > family 键：派生账号自行声明 CNY，主账号仍 USD
+  const perAccount = buildSummary(emptyState(), {
+    providerCurrency: { 'opencode-go2': 'CNY', 'opencode-go': 'USD' },
+    budgets: {},
+  }, now, info, null, null, DERIVED)
+  const byId = Object.fromEntries(perAccount.providers.map((item) => [item.id, item]))
+  assert.equal(byId['opencode-go2'].currency, 'CNY')
+  assert.equal(byId['opencode-go2'].currencySource, 'prefs')
+  assert.equal(byId['opencode-go'].currency, 'USD')
+  // 只写 family 键：派生账号回退
+  const byFamily = buildSummary(emptyState(), {
+    providerCurrency: { 'opencode-go': 'CNY' },
+    budgets: {},
+  }, now, info, null, null, DERIVED)
+  assert.equal(byFamily.providers.find((item) => item.id === 'opencode-go2').currency, 'CNY')
+  assert.equal(byFamily.providers.find((item) => item.id === 'opencode-go').currency, 'CNY')
+  // 无声明时回退到 family 的 registry 币种（opencode-go = USD）
+  const registryDefault = buildSummary(emptyState(), { budgets: {} }, now, info, null, null, DERIVED)
+  assert.equal(registryDefault.providers.find((item) => item.id === 'opencode-go2').currency, 'USD')
+})
+
+test('SummaryVM 多账号：budgets 账号键 > family 键，且仅 api 生成', () => {
+  const now = new Date(2026, 11, 15, 10, 0, 0).getTime()
+  const registry = accountRegistry([
+    { id: 'opencode-go', family: 'opencode-go', primary: true },
+    { id: 'opencode-go2', family: 'opencode-go', primary: false },
+  ])
+  const info = [
+    { id: 'opencode-go', kind: 'api', currency: 'USD' },
+    { id: 'opencode-go2', family: 'opencode-go', kind: 'api', currency: 'USD' },
+  ]
+  // 账号键独立预算；未写的派生账号回退 family 键；主账号用 family 键
+  const summary = buildSummary(emptyState(), {
+    ...API_MODE,
+    budgets: { 'opencode-go': { amount: 100 }, 'opencode-go2': { amount: 25 } },
+  }, now, info, null, null, registry)
+  const byId = Object.fromEntries(summary.providers.map((item) => [item.id, item]))
+  assert.equal(byId['opencode-go'].budget.amount, 100)
+  assert.equal(byId['opencode-go2'].budget.amount, 25)
+
+  // 只写 family 键：派生账号回退 family 键
+  const fallback = buildSummary(emptyState(), { ...API_MODE, budgets: { 'opencode-go': { amount: 100 } } }, now, info, null, null, registry)
+  assert.equal(fallback.providers.find((item) => item.id === 'opencode-go2').budget.amount, 100)
+
+  // 显式 0 也是账号级声明：不被 family 键覆盖
+  const zero = buildSummary(emptyState(), {
+    ...API_MODE,
+    budgets: { 'opencode-go': { amount: 100 }, 'opencode-go2': { amount: 0 } },
+  }, now, info, null, null, registry)
+  assert.equal(zero.providers.find((item) => item.id === 'opencode-go2').budget.amount, 0)
+  assert.equal(zero.providers.find((item) => item.id === 'opencode-go2').budget.state, 'unset')
+
+  // 订阅账号不出预算
+  const sub = buildSummary(
+    emptyState(),
+    { budgets: { 'opencode-go2': { amount: 25 } } },
+    now,
+    [{ id: 'opencode-go2', family: 'opencode-go', kind: 'subscription', mode: 'subscription', currency: 'USD' }],
+    null,
+    null,
+    registry,
+  )
+  assert.equal(sub.providers[0].kind, 'subscription')
+  assert.equal(sub.providers[0].budget, undefined)
+})
+
+test('SummaryVM 多账号：派生账号不补默认模型占位行，主账号照旧', () => {
+  const now = new Date(2026, 11, 15, 10, 0, 0).getTime()
+  // zhipu 主账号默认 glm-5.3；派生账号挂同 family 不应补 glm-5.3
+  const registry = accountRegistry([
+    { id: 'zhipu', family: 'zhipu', primary: true },
+    { id: 'zhipu2', family: 'zhipu', primary: false },
+  ])
+  const summary = buildSummary(emptyState(), { budgets: {} }, now, [
+    { id: 'zhipu', kind: 'subscription', currency: 'CNY' },
+    { id: 'zhipu2', family: 'zhipu', kind: 'subscription', currency: 'CNY' },
+  ], null, null, registry)
+  const modelRows = summary.breakdown.models.map((row) => `${row.providerId}:${row.modelId}`)
+  assert.equal(modelRows.includes('zhipu:glm-5.3'), true)
+  assert.equal(modelRows.includes('zhipu2:glm-5.3'), false)
+  // 派生账号按 family 归属，可订阅
+  const derived = summary.providers.find((item) => item.id === 'zhipu2')
+  assert.equal(derived.family, 'zhipu')
+  assert.equal(derived.accountIndex, 2)
+})
+
+test('buildUsage 多账号：账号 registry 驱动 family 回退（币种 / 形态 / 隐藏）', () => {
+  const state = emptyState()
+  const now = new Date(2026, 11, 15, 10, 0, 0).getTime()
+  const day = new Date(2026, 11, 14, 10, 0, 0).getTime()
+  addRecord(state, { ts: day, provider: 'opencode-go2', model: 'deepseek-v4.1-flash', input: 1_000_000, output: 0 }, () => 'api')
+  const info = [
+    { id: 'opencode-go2', family: 'opencode-go', kind: 'api', currency: 'USD' },
+  ]
+  // 历史行带 CNY 币种：切到 USD 时不展示（同主账号口径）
+  const usage = buildUsage(state, API_MODE, 'all', now, info, DERIVED)
+  assert.equal(usage.models.some((item) => item.providerId === 'opencode-go2'), false)
+  // 声明为 CNY 时行可见；币种来自账号键（优先于 family 键）
+  const declaredAccount = buildUsage(state, { ...API_MODE, providerCurrency: { 'opencode-go2': 'CNY', 'opencode-go': 'USD' } }, 'all', now, info, DERIVED)
+  const row = declaredAccount.models.find((item) => item.providerId === 'opencode-go2')
+  assert.notEqual(row, undefined)
+  assert.equal(row.kind, 'api')
+  assert.equal(row.currency, 'CNY')
+  assert.equal(row.currencySource, 'prefs')
+  // 只写 family 键：派生账号回退 family 键
+  const declared = buildUsage(state, { ...API_MODE, providerCurrency: { 'opencode-go': 'CNY' } }, 'all', now, info, DERIVED)
+  assert.equal(declared.models.find((item) => item.providerId === 'opencode-go2').currency, 'CNY')
+  // 无声明时按 family registry 币种（opencode-go = USD）
+  const registryDefault = buildUsage(state, API_MODE, 'all', now, [{ id: 'opencode-go2', family: 'opencode-go', kind: 'api', currency: 'USD' }], DERIVED)
+  assert.equal(registryDefault.totals.USD !== undefined, true)
+  assert.equal(registryDefault.totals.CNY, undefined)
+  // 持久化 stamp 不把派生账号判成订阅（即使快照/历史说 subscription）
+  const stamped = buildUsage(
+    { ...state, providerKinds: { 'opencode-go2': 'subscription' } },
+    API_MODE, 'all', now,
+    [{ id: 'opencode-go2', family: 'opencode-go', kind: 'subscription', mode: 'unknown', currency: 'CNY' }],
+    DERIVED,
+  )
+  const stampedRow = stamped.models.find((item) => item.providerId === 'opencode-go2')
+  assert.equal(stampedRow.kind, 'api')
+  assert.equal(stampedRow.billable, true)
+  // 但如果快照 mode=subscription（当前正向证据）仍按订阅
+  const snapshot = buildUsage(
+    { ...state, providerKinds: {} },
+    { billingModes: {} }, 'all', now,
+    [{ id: 'opencode-go2', family: 'opencode-go', kind: 'subscription', mode: 'subscription', currency: 'CNY' }],
+    DERIVED,
+  )
+  assert.equal(snapshot.models.find((item) => item.providerId === 'opencode-go2').kind, 'subscription')
+  assert.equal(snapshot.models.find((item) => item.providerId === 'opencode-go2').cost, 0)
+})

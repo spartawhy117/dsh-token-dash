@@ -47,13 +47,15 @@ Providers without a key get no card. A failed query keeps the last value and mar
 
 **Subscription quotas**
 
-| Provider | Windows fetched |
-|---|---|
-| GLM Coding | 5h + weekly |
-| Kimi Coding | 5h + weekly / monthly |
-| OpenCode Go | 5h / weekly / monthly |
-| Command Code | 5h + weekly |
-| MiniMax | 5h + weekly |
+| Provider | Windows fetched | Recognized route host |
+|---|---|---|
+| GLM Coding | 5h + weekly | `open.bigmodel.cn`, `api.z.ai` |
+| Kimi Coding | 5h + weekly / monthly | `api.kimi.com`, `api.kimi.ai` |
+| OpenCode Go | 5h / weekly / monthly | `opencode.ai`, path includes `/go/` |
+| Command Code | 5h + weekly | `api.commandcode.ai` |
+| MiniMax | 5h + weekly | `api.minimax.cn`, `api.minimax.io` |
+
+**Multiple accounts per provider**: In DSH Models, add and enable another route for the subscription provider. Point its `baseURL` at a host above, assign a separate `apiKeyEnv`, and save that key in DSH credentials. The plugin discovers active routes and displays each account after valid quota windows are returned; no dashboard setting is needed.
 
 **API balance & usage**
 
@@ -116,7 +118,7 @@ Five of the nine providers expose subscription windows (GLM / Kimi / OpenCode Go
 - For Ollama, use a custom OpenAI-compatible provider with route id `ollama`; OpenCode Go reuses `OPENCODE_API_KEY` once the LLM route is configured.
 - Region (China / global) is a two-segment pill in the card's top-right corner, stored in local settings so it survives restarts. GLM / Kimi / Qwen default from the key name (`ZAI_CODING_CN_API_KEY` → China, `ZAI_API_KEY` → global, `DASHSCOPE_INTL_API_KEY` → global); clicking the other segment switches, and picking the wrong one only changes the currency or fails the query. MiniMax is the exception: a single key is detected automatically, and the other segment is greyed out when only one region is available.
 - Subscription models count Tokens but not cost; the billing mode is fixed per key, and a failed balance query never resets today's ledger.
-- **Not covered**: no cookies, console scraping or local login state; apart from the DSH custom-API route reading `baseURL` / `apiKeyEnv` above, no host config is read.
+- **Not covered**: no cookies, console scraping or local login state. The plugin reads only active DSH route `baseURL` / `apiKeyEnv` to identify accounts and probe Sub2API, and resolves keys through host credentials; no other host config is read.
 - **OpenRouter key details**: `/api/v1/key` reports a key-level spend cap (not the account balance); `/api/v1/credits` needs a Management Key or an org-admin personal key, so a regular key's 403 hides only Credits while key details stay visible.
 - **Command Code credits**: the USD credits balance is parsed from the API (monthly / purchased / free pools) but is not shown on the subscription card yet; the card shows only the 5h / weekly windows.
 - **Display switches**: the "Display" row in the dashboard's settings capsule has three toggles — composer Pill, sidebar quota block and account balance. At least one of the Pill and the sidebar quota block must stay on: when the other is off, its toggle is disabled with a "keep at least one" hint, and a disabled sidebar quota block can only be turned back on from this row.
@@ -136,16 +138,7 @@ Prices come from the community model-price-table ([Gitee mirror](https://gitee.c
 
 Requires DSH `0.2.1` or newer; the badge shows the latest DSH version on npm and needs no manual updates with this plugin. The desktop app bundles its own runtime, so no separate Node install is needed.
 
-```bash
-# Option 1: install from npm (recommended)
-dsh plugin --profile desktop add dsh-token-dash
-
-# Option 2: install straight from the GitHub repo (plain JS, no build step)
-dsh plugin --profile desktop add github:spartawhy117/dsh-token-dash
-
-# Option 3: download dsh-token-dash-x.y.z.tgz from Releases and install locally (offline)
-dsh plugin --profile desktop add /path/to/dsh-token-dash-x.y.z.tgz
-```
+Desktop: open **Plugins** in the left sidebar, choose **Add plugin**, and enter `dsh-token-dash`. The same dialog accepts a Git address, tarball, or local path.
 
 Update: run `update` with the same name, or use the update button on the right of "Pricing & version" in settings. The plugin checks once at every DSH start and every 4 hours while running; when a new version exists the button shows the version number directly. Remove: run `remove` with the same name; data stays in `$DSH_HOME/dsh-token-dash/`.
 

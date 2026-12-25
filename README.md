@@ -47,13 +47,15 @@
 
 **订阅配额**
 
-| 供应商 | 抓取到的窗口 |
-|---|---|
-| GLM Coding | 5h + 周 |
-| Kimi Coding | 5h + 周 / 月 |
-| OpenCode Go | 5h / 周 / 月 |
-| Command Code | 5h + 周 |
-| MiniMax | 5h + 周 |
+| 供应商 | 抓取到的窗口 | 可识别路由 host |
+|---|---|---|
+| GLM Coding | 5h + 周 | `open.bigmodel.cn`、`api.z.ai` |
+| Kimi Coding | 5h + 周 / 月 | `api.kimi.com`、`api.kimi.ai` |
+| OpenCode Go | 5h / 周 / 月 | `opencode.ai`，路径含 `/go/` |
+| Command Code | 5h + 周 | `api.commandcode.ai` |
+| MiniMax | 5h + 周 | `api.minimax.cn`、`api.minimax.io` |
+
+**同厂商多账号**：在 DSH「Models」中为该订阅商新增并启用一条路由，令 `baseURL` 命中上表 host，并为路由设置独立 `apiKeyEnv`、在 DSH 凭据中保存对应 Key。插件按活跃路由自动识别；返回有效配额窗口后分别显示账号和预算，无需增加看板设置。
 
 **API 余额与用量**
 
@@ -114,7 +116,7 @@
 - Ollama 用「自定义 OpenAI 兼容供应商」接入，route id 必须填 `ollama`；OpenCode Go 配好 LLM 路由即可复用 `OPENCODE_API_KEY`。
 - 区域（中国 / 海外）用卡顶右上角的两段胶囊切换，写在本地设置里、重启保持：GLM / Kimi / Qwen 由 Key 名给出默认区（`ZAI_CODING_CN_API_KEY` → 中国、`ZAI_API_KEY` → 海外、`DASHSCOPE_INTL_API_KEY` → 海外），点另一段即可切换、切错只是币种不对或查询失败；MiniMax 例外，只填 Key 就自动识别，单 Key 时另一段置灰。
 - 订阅模型只计 Tokens、不计费用；计费形态按 Key 固定，余额查询失败不会清零当天记账。
-- **不覆盖**：不读 Cookie、控制台或本机登录态；除上面「DSH 自定义 API」读取宿主路由的 `baseURL` / `apiKeyEnv` 外，不读宿主配置。
+- **不覆盖**：不读 Cookie、控制台或本机登录态；仅读取 DSH 活跃路由的 `baseURL` / `apiKeyEnv` 以识别账号和探测 Sub2API，并经宿主 credentials 解析 Key；不读取其他宿主配置。
 - **OpenRouter Key 明细**：`/api/v1/key` 返回的是 Key 级消费上限（cap，不是账户余额）；`/api/v1/credits` 需要 Management Key 或管理员个人 Key，普通 Key 返回 403 时只隐藏 Credits，仍显示 Key 明细。
 - **Command Code Credits**：Credits 余额已从接口解析为 USD（monthly / purchased / free 三池），但当前订阅卡不展示，卡片只有 5h / 周窗口。
 - **显示开关**：整页看板底部设置胶囊的「显示」行有三个开关——输入框 Pill、侧栏额度块、账户余额；Pill 与侧栏额度块至少保留一个，另一个已关时当前开关置灰并提示「至少保留一个」，侧栏额度块关闭后只能从这一行重新打开。
@@ -134,16 +136,7 @@
 
 需要 DSH `0.2.1` 或更新版本；徽章显示 npm 上 DSH 的最新版本，不随本插件手动更新。桌面版自带运行时，不用单独安装 Node。
 
-```bash
-# 方式一：npm 安装（推荐）
-dsh plugin --profile desktop add dsh-token-dash
-
-# 方式二：GitHub 仓库直装（纯 JS 无构建，源码即产物）
-dsh plugin --profile desktop add github:spartawhy117/dsh-token-dash
-
-# 方式三：从 Releases 下载 dsh-token-dash-x.y.z.tgz 后本地安装（离线）
-dsh plugin --profile desktop add /path/to/dsh-token-dash-x.y.z.tgz
-```
+桌面版：打开左侧栏「插件」→「添加插件」，输入 `dsh-token-dash` 安装；同一入口也接受 Git 地址、tarball 或本地路径。
 
 更新：`update` 同名命令，或在插件设置页「价格与版本」右侧的更新按钮内完成——每次启动 DSH 与运行中每 4 小时会自动检查，发现新版本时按钮直接显示版本号。卸载：`remove` 同名命令，数据保留在 `$DSH_HOME/dsh-token-dash/`。
 

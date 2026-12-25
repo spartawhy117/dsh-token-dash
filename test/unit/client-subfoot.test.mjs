@@ -16,10 +16,14 @@ function loadPure(name, deps = {}) {
 }
 
 const subscriptionDisplayName = loadPure('subscriptionDisplayName')
-const subscriptionProviders = loadPure('subscriptionProviders')
-// v2（CHG-19）：三家缩写码靠 provider.id 查 PROVIDER_SHORT，未命中回退 subscriptionDisplayName。
+// 多账号（REQ-07 / CHG-06）：family / accountIndex 是 VM 冻结字段；短名按 family 查表。
+const familyOf = loadPure('familyOf')
+const accountIndexOf = loadPure('accountIndexOf')
+const groupByFamily = loadPure('groupByFamily', { familyOf, accountIndexOf })
+const subscriptionProviders = loadPure('subscriptionProviders', { groupByFamily })
+// v2（CHG-19）：三家缩写码靠 provider.family 查 PROVIDER_SHORT，未命中回退 subscriptionDisplayName；
 // 纯函数测试把表注入（与 client.js 中 PROVIDER_SHORT 同值），并另行断言源码里的字面表。
-const quotaDisplayName = loadPure('quotaDisplayName', { subscriptionDisplayName })
+const quotaDisplayName = loadPure('quotaDisplayName', { subscriptionDisplayName, familyOf, accountIndexOf })
 const quotaModeOf = loadPure('quotaModeOf', { QUOTA_MODES: ['all', 'subscription', 'api'] })
 const quotaModeRows = loadPure('quotaModeRows', { quotaModeOf })
 const apiRows = loadPure('apiRows')
@@ -43,13 +47,17 @@ test('P4 短名：去掉末尾 Coding，其余 provider 原样', () => {
   assert.equal(subscriptionDisplayName({}), '')
 })
 
-test('P4 三家缩写码（REQ-22）：按 provider.id 命中 OC / CC / OR，未命中回退短名', () => {
+test('P4 三家缩写码（REQ-22）：按 provider.family 命中 OC / CC / OR，未命中回退短名', () => {
   // 源码字面表：只含三家，不做全量缩写表
   assert.ok(source.includes("const PROVIDER_SHORT = { 'opencode-go': 'OC', 'command-code': 'CC', openrouter: 'OR' }"))
   const table = { 'opencode-go': 'OC', 'command-code': 'CC', openrouter: 'OR' }
   assert.equal(quotaDisplayName({ id: 'opencode-go', name: 'OpenCode Go' }, table), 'OC')
   assert.equal(quotaDisplayName({ id: 'command-code', name: 'Command Code' }, table), 'CC')
   assert.equal(quotaDisplayName({ id: 'openrouter', name: 'OpenRouter' }, table), 'OR')
+  // 额外账号：id 是路由名，family 命中缩写表 → 短码 + 稳定序号
+  assert.equal(quotaDisplayName({ id: 'opencode-go2', family: 'opencode-go', name: 'OpenCode Go 2', accountIndex: 2 }, table), 'OC2')
+  assert.equal(quotaDisplayName({ id: 'command-code-2', family: 'command-code', name: 'Command Code 2', accountIndex: 2 }, table), 'CC2')
+  assert.equal(quotaDisplayName({ id: 'opencode-go3', family: 'opencode-go', name: 'OpenCode Go 3', accountIndex: 3 }, table), 'OC3')
   // 未命中回退 subscriptionDisplayName：GLM / Kimi 去 Coding，其余保留短名；第三方回退原名
   assert.equal(quotaDisplayName({ id: 'zhipu', name: 'GLM Coding' }, table), 'GLM')
   assert.equal(quotaDisplayName({ id: 'moonshot', name: 'Kimi Coding' }, table), 'Kimi')
@@ -67,7 +75,7 @@ test('P4 三家缩写码（REQ-22）：按 provider.id 命中 OC / CC / OR，未
   assert.ok(source.includes("const name = String(provider?.name ?? provider?.id ?? '').trim() || subscriptionDisplayName(provider)"), 'aria label uses the full VM name')
 })
 
-test('P4 只列订阅 provider，保持 VM 顺序', () => {
+test('P4 只列订阅 provider，按 family 相邻分组且组内主账号在前、其余按 accountIndex', () => {
   const providers = [
     { id: 'deepseek-official', kind: 'api' },
     { id: 'zhipu', kind: 'subscription' },
@@ -79,6 +87,70 @@ test('P4 只列订阅 provider，保持 VM 顺序', () => {
   // 空值 / 无 kind 都不该抛错
   assert.deepEqual(subscriptionProviders(undefined), [])
   assert.deepEqual(subscriptionProviders([{ id: 'x' }]), [])
+})
+
+test('多账号短名：family 查表 + accountIndex 追加稳定序号（OC/OC2、CC/CC2、Kimi 2）', () => {
+  const table = { 'opencode-go': 'OC', 'command-code': 'CC', openrouter: 'OR' }
+  // 主账号 accountIndex=1：沿用现状短码
+  assert.equal(quotaDisplayName({ id: 'opencode-go', family: 'opencode-go', name: 'OpenCode Go', accountIndex: 1 }, table), 'OC')
+  // 额外账号（id 非 family）：按 family 查表并追加序号
+  assert.equal(quotaDisplayName({ id: 'opencode-go2', family: 'opencode-go', name: 'OpenCode Go', accountIndex: 2 }, table), 'OC2')
+  assert.equal(quotaDisplayName({ id: 'command-code-2', family: 'command-code', name: 'Command Code', accountIndex: 2 }, table), 'CC2')
+  // 未命中缩写表：去 Coding 显示名 + 序号（Kimi 2）；带数字的短名不重复追加
+  assert.equal(quotaDisplayName({ id: 'moonshot2', family: 'moonshot', name: 'Kimi Coding', accountIndex: 2 }, table), 'Kimi2')
+  assert.equal(quotaDisplayName({ id: 'moonshot2', family: 'moonshot', name: 'Kimi 2', accountIndex: 2 }, table), 'Kimi 2')
+  // 去尾 Coding 后已带数字（Kimi 2）→ 不再追加序号
+  assert.equal(quotaDisplayName({ id: 'moonshot2', family: 'moonshot', name: 'Kimi Coding 2', accountIndex: 2 }, table), 'Kimi2')
+  assert.equal(quotaDisplayName({ id: 'kimi-3', family: 'moonshot', name: 'Kimi 3', accountIndex: 3 }, table), 'Kimi 3')
+  // 非法 / 缺省 accountIndex 按 1（不加序号）
+  assert.equal(quotaDisplayName({ id: 'opencode-go2', family: 'opencode-go', name: 'OpenCode Go 2' }, table), 'OC')
+  assert.equal(quotaDisplayName({ id: 'opencode-go2', family: 'opencode-go', name: 'OpenCode Go 2', accountIndex: 'x' }, table), 'OC')
+  // 缺省 family 回退 id（主账号 / 旧 VM 兼容）
+  assert.equal(quotaDisplayName({ id: 'opencode-go', name: 'OpenCode Go', accountIndex: 1 }, table), 'OC')
+})
+
+test('多账号相邻分组：family 顺序取首个出现位置，组内主账号在前、其余按 accountIndex', () => {
+  const providers = [
+    { id: 'opencode-go', family: 'opencode-go', accountIndex: 1, kind: 'subscription' },
+    { id: 'zhipu', family: 'zhipu', accountIndex: 1, kind: 'subscription' },
+    { id: 'opencode-go2', family: 'opencode-go', accountIndex: 2, kind: 'subscription' },
+    { id: 'opencode-go3', family: 'opencode-go', accountIndex: 3, kind: 'subscription' },
+    { id: 'moonshot', family: 'moonshot', accountIndex: 1, kind: 'subscription' },
+  ]
+  assert.deepEqual(groupByFamily(providers).map((p) => p.id), ['opencode-go', 'opencode-go2', 'opencode-go3', 'zhipu', 'moonshot'])
+  // VM 顺序里主账号不在组首时，组内仍主账号在前
+  const shuffled = [
+    { id: 'opencode-go2', family: 'opencode-go', accountIndex: 2, kind: 'subscription' },
+    { id: 'opencode-go', family: 'opencode-go', accountIndex: 1, kind: 'subscription' },
+    { id: 'zhipu', family: 'zhipu', accountIndex: 1, kind: 'subscription' },
+  ]
+  assert.deepEqual(groupByFamily(shuffled).map((p) => p.id), ['opencode-go', 'opencode-go2', 'zhipu'])
+  // 同 family 无 family 字段（旧 VM）时按 id 各自成组，保持原顺序
+  assert.deepEqual(groupByFamily([{ id: 'a' }, { id: 'b' }, { id: 'a' }]).map((p) => p.id), ['a', 'a', 'b'])
+})
+
+test('选卡变化不改变序号与相邻分组（序号来自 VM accountIndex，不依赖 active）', () => {
+  const table = { 'opencode-go': 'OC', 'command-code': 'CC', openrouter: 'OR' }
+  const accounts = [
+    { id: 'opencode-go', family: 'opencode-go', accountIndex: 1, name: 'OpenCode Go', kind: 'subscription' },
+    { id: 'opencode-go2', family: 'opencode-go', accountIndex: 2, name: 'OpenCode Go', kind: 'subscription' },
+  ]
+  const namesFor = (active) => {
+    // 模拟 VM 在当前选卡下重排（当前卡置首）：分组与短名应保持不变
+    const reordered = active === 'opencode-go2' ? [accounts[1], accounts[0]] : accounts
+    return groupByFamily(reordered).map((p) => `${quotaDisplayName(p, table)}:${p.id}`)
+  }
+  assert.deepEqual(namesFor('opencode-go'), ['OC:opencode-go', 'OC2:opencode-go2'])
+  assert.deepEqual(namesFor('opencode-go2'), ['OC:opencode-go', 'OC2:opencode-go2'])
+})
+
+test('P3 订阅卡 QuotaTable 同 family 相邻分组（CHG-06）', () => {
+  const block = blockOf('function QuotaTable(', 'const openBoardPage =')
+  assert.ok(block.includes('groupByFamily(providers)'), 'P3 cards are grouped by family')
+  assert.ok(block.includes('title: provider.name'), 'P3 card title keeps the full VM name')
+  // P4 订阅行用分组结果；API 行仍按 VM 顺序
+  const footer = blockOf('function SubscriptionFooter(', 'function LocaleRoot(')
+  assert.ok(footer.includes("subscriptionProviders(rows.providers)"), 'P4 subscription rows go through the grouped filter')
 })
 
 test('P4 内容模式过滤（REQ-20 / CHG-18）：all 两类都留 / subscription 只留订阅 / api 只留 API / 非法值回落 all', () => {

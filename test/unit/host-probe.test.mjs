@@ -31,8 +31,16 @@ test('宿主门卫不再使用固定 5s 阈值，改为 prefs.refreshMs + 开始
 })
 
 test('refreshProviderCache 以 force 全量探测并记录开始时间', () => {
-  assert.match(source, /readProviders\(scoped, prefs, providerCache, \{ force: true \}\)/)
+  assert.match(source, /readProviders\(scoped, prefs, nextCache, \{ force: true, registry \}\)/)
   assert.match(source, /providerCacheMeta = \{ \.\.\.providerCacheMeta, probeStartedAt \}/)
+})
+
+test('registry 与 snapshots 作为一个已发布视图供 route 和 core 消费', () => {
+  assert.match(source, /const registry = await discoverAccounts\(scoped, prefs\)/)
+  assert.match(source, /publishProviderView\(registry, data\)/)
+  assert.match(source, /buildSummary\(state, prefs, Date\.now\(\), view\.snapshots, activeParam, lastSeenProvider, view\.registry\)/)
+  assert.match(source, /buildUsage\(state, prefs, range, Date\.now\(\), view\.snapshots, view\.registry\)/)
+  assert.match(source, /stampProviderKinds\(state, data, registry\)/)
 })
 
 test('ensureProviderCache 到期同步 await 探测，返回 fresh / bootstrap / refreshed；冷启动等在途探测', () => {
@@ -50,6 +58,17 @@ test('/usage 不触发探测，仅未 bootstrap 时兜底 await 一次', () => {
   const usageBlock = source.slice(usageStart, source.indexOf('/providers/refresh', usageStart))
   assert.match(usageBlock, /if \(providerBootstrapped !== true\)/)
   assert.equal(usageBlock.includes('probeDue()'), false, '/usage 不走拍点门卫')
+})
+
+test('/providers/refresh retains a stale derived quota snapshot after a failed manual recheck', () => {
+  const refreshStart = source.indexOf('/providers/refresh` && req.method')
+  const refreshEnd = source.indexOf('/pricing/reprice', refreshStart)
+  assert.ok(refreshStart > 0 && refreshEnd > refreshStart)
+  const refreshBlock = source.slice(refreshStart, refreshEnd)
+  assert.match(refreshBlock, /failuresById = new Map/)
+  assert.match(refreshBlock, /account\?\.primary === false && failure !== undefined/)
+  assert.match(refreshBlock, /_stale: true/)
+  assert.match(refreshBlock, /until: at \+ 10000/)
 })
 
 test('/summary 每次经过 ensureProviderCache', () => {

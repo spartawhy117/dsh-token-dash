@@ -7,6 +7,7 @@
 
 | 版本 | 日期 | 主要变更 |
 |---|---|---|
+| v3.23 | 2026-12-26 | 订阅多账号：运行时按活跃路由 `baseURL` 命中显式 `routeHosts`，按账号隔离 credentials / cache / quota failures；registry 与 snapshots 原子发布；VM 提供 family / accountIndex，P1–P4 按账号展示与相邻分组 |
 | v3.22 | 2026-12-21 | 路由准入适配 DSH 0.3.x（Issue #5）：宿主认证通过后传入 `peer` 的请求直接放行，远程入口（tailnet / 反向代理 / PWA）不再 403；无 `peer` 的宿主保留原回环判定 |
 | v3.21 | 2026-12-18 | 统一取数与刷新节奏（Issue #1）：P1–P4 共用客户端 `vmStore`，唯一 timer = `prefs.refreshMs`，打开入口 / 切 range / 保存 prefs 不再发数据请求；宿主按 `refreshMs` 到期同步 force 探测 + 启动全量刷新（`startup.refresh`），`/usage` 不触发探测；按源连续失败 3 次才显示「数据获取失败」；prefs 保存后本地合成 summary 即时生效 |
 | v3.20 | 2026-12-18 | P4 v2 续作：P4 由纯展示改为可点击触发器 + 「显示控制」浮层（内容分段 / 开关 / 全量看板跳转），新增 API 行（今日 + 余额）、订阅行紧凑规格（环 10/1.5）与三家缩写码（OC / CC / OR）、高度守卫；prefs 新增 `showPill` / `showSidebarQuota` / `sidebarQuotaMode`，P3 设置胶囊新增「显示」行；P1 与 P4 共享一次 `/summary` 请求 |
@@ -34,7 +35,7 @@
 | L1 估算 | 任意模型名可出价，或明确「未定价」并给出原因 |
 | L2 纠偏 | 形态与币种可声明，未定价可见、可补算 |
 
-**非目标**：不做厂商识别（官方 provider 不看 `baseURL` / 域名；DSH 自定义路由读取宿主配置仅为 Sub2API 余额探测，见 §第三方接入与扩展边界）；不承诺金额等于账单；不做通用 custom 数据源；不做 provider 插件化（不拆 per-provider 文件、不引入 DI）。
+**非目标（当前实现）**：不做厂商识别（现有官方 provider 不看 `baseURL` / 域名；DSH 自定义路由读取宿主配置仅为 Sub2API 余额探测，见 §第三方接入与扩展边界）；不承诺金额等于账单；不做通用 custom 数据源；不做 provider 插件化（不拆 per-provider 文件、不引入 DI）。订阅多账号的 `baseURL` 归属派生属于 `feature_subscription_multi_account.md` 的待实施方案，只有代码落地并回写本节后才改变该现状描述。
 
 **达成的判据**：① 要么出价（带置信度）要么明确未定价，不静默 ¥0；② 币种可一句话改对；③ 订阅不把套餐算成按量；④ 金额处处标为估算。
 
@@ -248,6 +249,7 @@ ProviderDescriptor（静态，providers.js）
 
 ProviderSnapshot（adapters → VM 的唯一 DTO）
   id / name / kind / mode / currency / status / balance / windows[] / error / quotaError / fetchedAt / stale?
+  family? / accountIndex?（仅多账号 family；主账号 index=1，派生账号按 id 稳定从 2 编号）
   balance? = { amount, status, currency, updatedAt } + 可选附属字段（见下）
     OpenRouter：keyLimit / keyRemaining / keyReset / keyUsageMonthly / keyUsageDaily / keyUsageWeekly
     Ollama：packageLeft / allowance / used / purchased / periodEnd（legacy 另有 legacy: true）
@@ -264,27 +266,34 @@ SummaryVM（core → client 的唯一 DTO）
 - **Adapters**：外部请求、解析、错误分类；出口经 `toSnapshot` 归一，不把 `plans` / `_error` 带进 VM。
 - **VM**：纯聚合、不做 IO；`windows` 长度 0–3，缺窗不补占位。
 - **UI**：只读 `SummaryVM`；按 `kind` / `status` / `currency` 渲染，不出现 provider id、价格页 URL。
+ - **多账号**：provider id 是账号 / 账本桶键；`family` 决定定价、静态 source 与短名族；`accountIndex` 只用于稳定排序与短名序号。P3 / P4 同 family 相邻，P1 / P2 按 `activeProviderId` 选中具体账号。
 - **响应当前选择**：slot 的 `useProjection(key)` 是宿主提供的**响应式订阅**（`ProjectionValueStore.faceOf`），`modelSelection` 变化会触发重渲染——无需另建订阅通道，但**必须自己消费 `active`**，否则退回记账口径。
 - **页面入口**：P3 走宿主全局面板——`slots.inject('main')` 注册整页，`sidebar.panellist` 注册同 `id` 侧栏行。
 - **P1 槽位**：只挂 `conversation.composer.dock`；不占 `conversation.hero.agentPreset`。
 - **P4 槽位**：挂 `sidebar.footer.action` 取 `wide`，用固定定位贴在 `.footerActions` 行动态测量的上方（宿主底部入口行；Remote 等可有可无，未装时即头像 / 设置行上方），不依赖 Remote；入口判定顺序 `wide → showSidebarQuota → 按 sidebarQuotaMode 过滤后的行数`，不满足即返回 null。块按 `sidebarQuotaMode` 渲染全部 `kind === 'subscription'` 的订阅行（每行短名 + 1–3 个 P1 窗口）与全部 `kind === 'api'` 的 API 行（短名 + 今日 + 余额，不画环）；块 `max-height: 45vh` + 内部纵向滚动。整块是可点击触发器（`role=button` / `tabIndex=0` / `aria-expanded`），点击在块上方弹出「显示控制」浮层（「内容」分段 全部 / 仅订阅 / 仅 API、开关「输入框 Pill」与「侧栏额度块」、互斥提示「至少保留一个」、整行按钮「全量看板」跳 P3）。**浮层只写 prefs、不承载数据**：保存走 `PUT /prefs`（写 `showPill` / `showSidebarQuota` / `sidebarQuotaMode`），成功后 `emitPrefs` 让 P1 / P4 立即重取 `/summary`，失败回滚；浮层本身不读、不拼任何数据。不占用 footer 横向行、不改宿主样式。
 
-## Provider 源表（v3.4）
+## Provider 源表与账号注册表（v3.23）
 
-> 当前 9 家：DeepSeek / GLM / Kimi / OpenRouter / Qwen / OpenCode Go / Command Code / Ollama / MiniMax。前 5 家（含 GLM / Kimi / Qwen）用 `legacy` 保留既有特例；后 4 家由声明式 `credential + quota + usage? + preflight?` 驱动。
+> 当前仍是 9 个静态 family source：DeepSeek / GLM / Kimi / OpenRouter / Qwen / OpenCode Go / Command Code / Ollama / MiniMax。订阅 family 可从活跃 DSH 自定义路由派生最多 5 个账号；source 定义端点与解析器，账号 registry 定义本轮 id / family / region / own credential ref。
 > **区域能力两种形态**：GLM / Kimi / Qwen 在源行静态声明 `regions: ['cn','global']` 与 `hint`，区域只来自「`prefs.providerRegion` → 凭据名 → 默认 `cn`」，端点和币种查 `REGION_PROFILES`，**不看响应判断、不做 pin**；MiniMax 保留 `quota.regions` 自动探测 / pin / paygo，是唯一例外。
 > **`deriveKeyRef` 只适用于自定义 route**。内置 route 凭据名由 pi-ai 写死：`opencode` 与 `opencode-go` 都读 `OPENCODE_API_KEY`，故 OpenCode Go 声明 `refs: ['OPENCODE_API_KEY', 'OPENCODE_GO_API_KEY']`（主名跟随生态、旧名兜底）。
 
 ```text
 readProviders(ctx, prefs, cache)
-  → for (源 of PROVIDER_SOURCES)
-      旧源: legacy(ctx, prefs)     // glm / kimi / qwen 先 resolveRegion，再取该区 host 与币种
-      新源: resolveCredentialSet → preflight? → 区域候选（手动 / pin / 有 Key 区域）
-            → 区内 fetch(quota.url | fallbackUrl) → 鉴权失败才换区
+discoverAccounts(ctx, prefs)
+  → 9 个主账号 + 活跃 routeHosts 匹配的派生账号
+  → 冻结 { accounts, byId, derivedIds, skips }；不读 Key、不发请求
+
+readProviders(ctx, prefs, cache, { registry })
+  → for (account of registry.accounts)，并发按账号 id 缓存
+      legacy: glm / kimi / qwen；派生账号只解析自己的 credentialRef
+      declarative: resolveCredentialSet → preflight? → 区域候选（主账号手动 / pin / 有 Key 区域；派生账号固定 route region）
+      → 区内 fetch(quota.url | fallbackUrl) → 鉴权失败才换区
   → parse → normalizeWindows（0–3、夹取、缺窗不补）
   → usage 钩子可选：失败只记日志，不影响余额
   → toSnapshot → ProviderSnapshot[]
-  → 每源缓存 60s / 10s + in-flight；429 复用旧快照并按 Retry-After 退避
+  → 每账号缓存 60s / 10s + in-flight；派生账号无窗口失败不缓存快照；已有成功窗口失败时保留 `_stale`；429 复用旧快照并按 Retry-After 退避
+  → registry 与 snapshots 完整后由 `index.js` 一次性发布；summary / usage / refresh 捕获同一 published view
 ```
 
 | 约束 | 定义 |

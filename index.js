@@ -9,7 +9,8 @@ import { buildSummary, buildUsage, emptyState, localMonthKey, num, repriceState,
 import { ingest, backfill } from './src/collect.js'
 import { CATALOG_CACHE_NAMES, REFRESH_OPTIONS, createFlusher, dataDir, loadCatalogCache, loadPrefs, loadState, logsDir, normalizeCurrencyMap, normalizeDisplayToggles, normalizeOverrides, normalizeRegionMap, normalizeSidebarQuotaMode, recoverState, resolveHome, saveCatalogCache, saveJson, saveMonths } from './src/store.js'
 import { buildExport, mergeImportDays, validateBundle } from './src/backup.js'
-import { logAdapterEvents, logAdapterFailures, missSignature, readProviders, readSubscriptions, resetRegionPins } from './src/adapters.js'
+import { discoverAccounts, logAdapterEvents, logAdapterFailures, missSignature, readProviders, readSubscriptions, resetRegionPins } from './src/adapters.js'
+import { accountFamilyOf } from './src/accounts.js'
 import { PROVIDER_SOURCES } from './src/quota-sources.js'
 import { catalogInfo, configurePricing, loadCommunityPricing, loadRouterPricing, restoreCatalogCache } from './src/pricing.js'
 import { providerCurrency } from './src/providers.js'
@@ -266,6 +267,8 @@ export function apply(ctx) {
   let prefs
   let state
   let providerCache = new Map()
+  // 唯一已发布视图：registry 与 snapshots 在同一轮探测中完成后一次性替换。
+  let publishedProviderView = Object.freeze({ registry: null, snapshots: Object.freeze([]) })
   // at：完成时间（含 /providers/refresh 手动刷新）；probeStartedAt：最近一轮自动探测的开始时间。
   // 拍点门卫按 probeStartedAt 判定，避免「探测完成晚于拍点」漏拍（Issue #1）。
   const freshProviderMeta = () => ({ at: 0, probeStartedAt: 0, hadProviders: false, degraded: false, missSignature: null, customSkip: null })
@@ -281,23 +284,29 @@ export function apply(ctx) {
   const USAGE_TTL_MS = 5000
   // 最近一次由前端上报的 provider（切换供应商时即更新，不等记账）；仅用于 VM 兜底选卡，不写 state
   let lastSeenProvider = null
-  const cacheData = () => [...providerCache.values()].map((entry) => entry.data).filter((item) => item !== null && item !== undefined)
+  const cacheData = () => publishedProviderView.snapshots
+  const snapshotsFromCache = (cache) => [...cache.values()].map((entry) => entry.data).filter((item) => item !== null && item !== undefined)
   const clearProviderCache = () => {
-    providerCache.clear()
+    providerCache = new Map()
+    publishedProviderView = Object.freeze({ registry: publishedProviderView.registry, snapshots: Object.freeze([]) })
     providerCacheMeta = freshProviderMeta()
     // 快照失效时用量缓存同步失效（provider 形态/币种可能变化）
     usageCache.clear()
   }
-  const metaOf = (id) => cacheData().find((item) => item.id === id)
+  const metaOf = (id, view = publishedProviderView) => view.snapshots.find((item) => item.id === id)
   /** 形态判定：把当前快照交给 core，prefs / registry 的优先级由 core 决定。 */
-  const kindOf = (id) => resolveProviderKind(state, prefs, id, metaOf(id))
+  const kindOf = (id, view = publishedProviderView) => resolveProviderKind(state, prefs, id, metaOf(id, view), view.registry)
   /** 币种判定：声明 > 快照 > registry（BND-10，不做换算）。 */
-  const currencyOf = (id) => prefs?.providerCurrency?.[id] ?? metaOf(id)?.currency ?? providerCurrency(id)
+  const currencyOf = (id, view = publishedProviderView) => {
+    const family = accountFamilyOf(id, view.registry)
+    return prefs?.providerCurrency?.[id] ?? prefs?.providerCurrency?.[family] ?? metaOf(id, view)?.currency ?? providerCurrency(family)
+  }
   let pricingConfigLogged = ''
   const applyPricingConfig = () => {
     configurePricing({
       overrides: prefs?.priceOverrides ?? {},
       currencyOf,
+      familyOf: (id) => accountFamilyOf(id, publishedProviderView.registry),
       // 只有联网成功路径会调用；离线启动不覆盖上一次成功的缓存
       persistCatalog: (kind, payload) => {
         void saveCatalogCache(dir, kind, payload, logger).catch(() => {})
@@ -316,6 +325,35 @@ export function apply(ctx) {
     logger.info('boot', 'start', { version: CURRENT_VERSION })
     return { state, prefs }
   })
+  const publishProviderView = (registry, snapshots) => {
+    publishedProviderView = Object.freeze({
+      registry,
+      snapshots: Object.freeze(Array.isArray(snapshots) ? [...snapshots] : []),
+    })
+    usageCache.clear()
+    applyPricingConfig()
+  }
+  let registryPromise = null
+  const ensureProviderRegistry = (scope = ctx) => {
+    if (publishedProviderView.registry !== null && publishedProviderView.registry.ok !== false) {
+      return Promise.resolve(publishedProviderView.registry)
+    }
+    if (registryPromise !== null) return registryPromise
+    registryPromise = ready
+      .then(() => discoverAccounts(scope, prefs))
+      .then((registry) => {
+        if (registry?.ok !== false && (publishedProviderView.registry === null || publishedProviderView.registry.ok === false)) {
+          publishProviderView(registry, snapshotsFromCache(providerCache))
+        }
+        if (registry?.ok === false) registryPromise = null
+        return publishedProviderView.registry ?? registry
+      })
+      .catch((error) => {
+        registryPromise = null
+        throw error
+      })
+    return registryPromise
+  }
   const flusher = { schedule() {}, flush: async () => {}, stop() {} }
   let flushReady
 
@@ -410,18 +448,21 @@ export function apply(ctx) {
           pricingReady,
           new Promise((resolve) => {
             const timer = setTimeout(resolve, 5000)
-            timer.unref?.()
+          timer.unref?.()
           }),
         ])
+        await ensureProviderRegistry(scoped)
+        const view = publishedProviderView
+        const kindOfView = (id) => kindOf(id, view)
         // 不丢聚合：先并回 1.0.3 迁移备份，再按日级 token 重算旧计价成本
         applyPricingConfig()
         const recovery = await recoverState(dir, state, logger)
         // 旧计价模型（costVersion < 3）一次性重算，保留给 v2 历史数据
-        const repriced = repriceState(state, kindOf)
+        const repriced = repriceState(state, kindOfView)
         if (repriced.repriced) logger.info('boot', 'state.reprice', { rows: repriced.rows, recovered: recovery.recovered })
-        const result = await backfill(scoped, state, kindOf)
+        const result = await backfill(scoped, state, kindOfView)
         // 启动补算：只补 priced=false，已计价 / 订阅 / 零消耗一律不动（REQ-09）
-        const unpriced = repriceUnpriced(state, {}, kindOf)
+        const unpriced = repriceUnpriced(state, {}, kindOfView)
         if (unpriced.rows > 0 || Object.values(unpriced.skipped).some((count) => count > 0)) {
           logger.info('pricing', 'reprice', unpriced)
         }
@@ -440,10 +481,12 @@ export function apply(ctx) {
     'session/event',
     (session, event) => {
       if (state === undefined) return
-      void pricingGate().then(() => {
+      void Promise.all([pricingGate(), ensureProviderRegistry(ctx)]).then(() => {
         if (state === undefined) return
+        const view = publishedProviderView
+        const kindOfView = (id) => kindOf(id, view)
         const sessionId = session?.id ?? session?.header?.id ?? 'live'
-        const record = ingest(state, sessionId, event, num(session?.header?.seedLength), kindOf)
+        const record = ingest(state, sessionId, event, num(session?.header?.seedLength), kindOfView)
         if (record !== undefined) {
           // 归属走回退层时必须留痕：跨模型会话里这是唯一能证明「有没有串到相邻模型」的证据
           if (record.attribution === 'fallback') {
@@ -458,7 +501,7 @@ export function apply(ctx) {
           usageCache.clear()
           flushReady?.schedule?.()
         }
-      })
+      }).catch((error) => logger.warn('collect', 'registry.fail', { message: String(error?.message ?? error) }))
     },
     { global: true },
   )
@@ -475,10 +518,13 @@ export function apply(ctx) {
         const probeStartedAt = Date.now()
         // 每拍全量探测绕过源 TTL（Issue #1）：单 flying 由 providerRefresh 合并，失败沿用旧快照口径在 adapter
         providerCacheMeta = { ...providerCacheMeta, probeStartedAt }
-        const data = await readProviders(scoped, prefs, providerCache, { force: true })
+        const registry = await discoverAccounts(scoped, prefs)
+        const nextCache = new Map(providerCache)
+        const data = await readProviders(scoped, prefs, nextCache, { force: true, registry })
+        // 适配器在 nextCache 中完成整轮写入；先替换缓存引用，再同一赋值发布 registry + snapshots。
+        providerCache = nextCache
+        publishProviderView(registry, data)
         providerBootstrapped = true
-        // 探测可能改变 provider 形态/币种，用量结果需要重算
-        usageCache.clear()
         const probeElapsed = Date.now() - probeStartedAt
         // 慢刷新：一次探测超过 5s 会连带阻塞排队中的请求，单独留痕便于定位是哪一轮、哪些源拖慢
         if (probeElapsed > 5000) {
@@ -528,7 +574,7 @@ export function apply(ctx) {
             misses: data.misses ?? [],
           })
         }
-        if (stampProviderKinds(state, data)) {
+        if (stampProviderKinds(state, data, registry)) {
           logger.info('provider', 'kind.stamp', { ids: Object.keys(state.providerKinds) })
           flusher.schedule()
         }
@@ -584,7 +630,8 @@ export function apply(ctx) {
             const probeStartedAt = Date.now()
             probeMode = await ensureProviderCache()
             if (probeMode !== 'fresh') probeMs = Date.now() - probeStartedAt
-            const summary = buildSummary(state, prefs, Date.now(), cacheData(), activeParam, lastSeenProvider)
+            const view = publishedProviderView
+            const summary = buildSummary(state, prefs, Date.now(), view.snapshots, activeParam, lastSeenProvider, view.registry)
             summary.version = CURRENT_VERSION
             summary.refreshMs = prefs.refreshMs
             summary.providersDegraded = providerCacheMeta.degraded === true
@@ -620,7 +667,8 @@ export function apply(ctx) {
             }
             // 同 range 5s 内复用结果：面板打开时的重复请求不再重复全量聚合
             const hit = cachedUsage(range, Date.now())
-            const usage = hit ?? buildUsage(state, prefs, range, Date.now(), cacheData())
+            const view = publishedProviderView
+            const usage = hit ?? buildUsage(state, prefs, range, Date.now(), view.snapshots, view.registry)
             if (hit === null) usageCache.set(range, { at: Date.now(), data: usage })
             logger.info('vm', 'usage', {
               range,
@@ -640,16 +688,41 @@ export function apply(ctx) {
             return
           }
           if (url.pathname === `${ROUTE_PREFIX}/providers/refresh` && req.method === 'POST') {
-            // 仅重查订阅 provider 配额（GLM / Kimi Coding），绕过 TTL 缓存；无 Key 的订阅 provider 从缓存移除。
-            const subs = await readSubscriptions(scoped, prefs)
-            for (const source of PROVIDER_SOURCES) {
-              if (source.kind === 'subscription') providerCache.delete(source.id)
+            // 用一个候选 registry 只重查订阅账号；所有订阅账号（含派生）旧缓存先在候选 map 清除。
+            const registry = await discoverAccounts(scoped, prefs)
+            const subs = await readSubscriptions(scoped, prefs, registry)
+            const nextCache = new Map(providerCache)
+            const subscriptionIds = new Set()
+            for (const account of [...(publishedProviderView.registry?.accounts ?? []), ...registry.accounts]) {
+              const source = PROVIDER_SOURCES.find((item) => item.id === account.family)
+              if (source?.kind === 'subscription') subscriptionIds.add(account.id)
+            }
+            const failuresById = new Map((subs.failures ?? []).map((item) => [item.id, item]))
+            for (const id of subscriptionIds) {
+              const account = registry.byId?.[id] ?? publishedProviderView.registry?.byId?.[id]
+              const previous = nextCache.get(id)
+              const failure = failuresById.get(id)
+              const oldWindows = Array.isArray(previous?.data?.windows)
+                ? previous.data.windows
+                : Array.isArray(previous?.data?.plans) ? previous.data.plans : []
+              if (account?.primary === false && failure !== undefined && previous?.data?.kind === 'subscription' && oldWindows.length > 0) {
+                const at = Date.now()
+                nextCache.set(id, {
+                  ...previous, at, ok: false,
+                  data: { ...previous.data, _stale: true, _quotaError: failure.error },
+                  promise: null, until: at + 10000,
+                })
+              } else {
+                nextCache.delete(id)
+              }
             }
             for (const item of subs) {
-              providerCache.set(item.id, { at: Date.now(), ok: true, data: item, promise: null })
+              nextCache.set(item.id, { at: Date.now(), ok: true, data: item, promise: null })
             }
+            providerCache = nextCache
+            publishProviderView(registry, snapshotsFromCache(nextCache))
             providerCacheMeta = { ...providerCacheMeta, at: Date.now(), probeStartedAt: Date.now(), hadProviders: true, degraded: false }
-            if (stampProviderKinds(state, subs)) flusher.schedule()
+            if (stampProviderKinds(state, subs, registry)) flusher.schedule()
             logAdapterEvents(logger, subs)
             logAdapterFailures(logger, subs.failures)
             logger.info('provider', 'subscriptions.refreshed', { ids: subs.map((item) => item.id) })
@@ -663,7 +736,9 @@ export function apply(ctx) {
               json(res, 400, { ok: false, reason: 'invalid-scope' })
               return
             }
-            const result = repriceUnpriced(state, scope === null || scope === 'all' ? {} : { month: scope }, kindOf)
+            const view = publishedProviderView
+            const kindOfView = (id) => kindOf(id, view)
+            const result = repriceUnpriced(state, scope === null || scope === 'all' ? {} : { month: scope }, kindOfView)
             await flusher.flush()
             logger.info('pricing', 'reprice', result)
             json(res, 200, { ok: true, data: result })

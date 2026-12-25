@@ -246,3 +246,70 @@ test('路由表命中：USD provider 用路由价，mismatch=false', async () =>
     resetPricingForTests()
   }
 })
+
+test('多账号 override：account:model → family:model → model', () => {
+  setup()
+  const familyOf = (id) => (id === 'opencode-go2' ? 'opencode-go' : id)
+  configurePricing({
+    familyOf,
+    currencyOf: () => 'USD',
+    overrides: {
+      'opencode-go2:glm-5.3': { input: 30, output: 90, currency: 'USD' },
+      'opencode-go:glm-5.3': { input: 20, output: 60, currency: 'USD' },
+      'glm-5.3': { input: 10, output: 30, currency: 'USD' },
+    },
+  })
+  try {
+    // 派生账号：账号键最高优先
+    const byAccount = resolvePrice('glm-5.3', 'opencode-go2')
+    assert.equal(byAccount.confidence, 'override')
+    assert.equal(byAccount.input, 30)
+    // 主账号（family === id）：只有 family / model 两层
+    assert.equal(resolvePrice('glm-5.3', 'opencode-go').input, 20)
+  } finally {
+    resetPricingForTests()
+  }
+})
+
+test('多账号 override：无账号键回退 family 键，无 family 键再回退 model 键', () => {
+  setup()
+  const familyOf = (id) => (id === 'opencode-go2' ? 'opencode-go' : id)
+  configurePricing({
+    familyOf,
+    currencyOf: () => 'USD',
+    overrides: {
+      'opencode-go:glm-5.3': { input: 20, output: 60, currency: 'USD' },
+      'glm-5.3-flash': { input: 10, output: 30, currency: 'USD' },
+    },
+  })
+  try {
+    // 账号键缺席 → 回退 family 键（优先于 model 键）
+    const byFamily = resolvePrice('glm-5.3', 'opencode-go2')
+    assert.equal(byFamily.input, 20)
+    assert.equal(byFamily.currency, 'USD')
+    // family 键也缺席 → model 键
+    assert.equal(resolvePrice('glm-5.3-flash', 'opencode-go2').input, 10)
+    // 未注册派生 id 的普通账号（familyOf 恒等）仍走 provider:model → model
+    assert.equal(resolvePrice('glm-5.3-flash', 'tencent').input, 10)
+  } finally {
+    resetPricingForTests()
+  }
+})
+
+test('多账号 override：resetPricingForTests 把 familyOf 复位为归一化恒等映射', () => {
+  setup()
+  configurePricing({
+    familyOf: (id) => (id === 'opencode-go2' ? 'opencode-go' : id),
+    overrides: {
+      'opencode-go:glm-5.3': { input: 20, output: 60, currency: 'CNY' },
+    },
+  })
+  assert.equal(resolvePrice('glm-5.3', 'opencode-go2').confidence, 'override')
+  resetPricingForTests()
+  // 复位后 opencode-go2 不再映射到 family：不命中 family 覆盖，回到普通 provider:model 语义（未命中 → 社区表）
+  const after = resolvePrice('glm-5.3', 'opencode-go2')
+  assert.notEqual(after, null)
+  assert.equal(after.confidence, 'exact')
+  assert.equal(after.table, 'bundled')
+  assert.equal(after.source, 'bundled')
+})

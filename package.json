@@ -1,8 +1,8 @@
 {
   "name": "dsh-token-dash",
   "icon": "docs/pic/icon.png",
-  "version": "2.8.2",
-  "description": "DSH Token 与费用看板。后端：订阅配额（GLM / Kimi / OpenCode Go / Command Code / MiniMax）、账户余额（DeepSeek / OpenRouter / Ollama）与本地 Token 用量 / 费用统计；第三方 API Key（自建 / 中转 / 本地兼容服务）显示用量与费用，DSH 自定义 API 可读取 Sub2API 余额。前端 4 个入口：P1 输入框底栏右侧 Pill、P2 点 Pill 展开的浮层、P3 侧栏「Token 看板」整页、P4 左侧栏底部头像上方的订阅块。",
+  "version": "2.9.0",
+  "description": "DSH Token 与费用看板。后端：订阅配额（GLM / Kimi / OpenCode Go / Command Code / MiniMax；同一订阅商的多个活跃路由可分别显示账号和配额）、账户余额（DeepSeek / OpenRouter / Ollama）与本地 Token 用量 / 费用统计；第三方 API Key（自建 / 中转 / 本地兼容服务）显示用量与费用，DSH 自定义 API 可读取 Sub2API 余额。前端 4 个入口：P1 输入框底栏右侧 Pill、P2 点 Pill 展开的浮层、P3 侧栏「Token 看板」整页、P4 左侧栏底部头像上方的订阅块。",
   "type": "module",
   "packageManager": "pnpm@10.32.1",
   "main": "./index.js",

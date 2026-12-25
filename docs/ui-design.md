@@ -1,6 +1,7 @@
 # Token 看板 UI 设计
 
 > 唯一 UI 设计真源：视觉、信息层级、文案与交互以本文件为准。<br>
+> **v3.30（2026-12-26 订阅多账号）**——P3 / P4 订阅行按 VM family 相邻分组；短名读取 family，使用 `accountIndex` 追加稳定序号（OC / OC2、CC / CC2、GLM / GLM2）；title 与 aria-label 保留各账号 VM 全名。P1 / P2 依 active provider id 选具体账号。<br>
 > **v3.29（2026-12-19 P4 浮层收尾，已随 `2.8.1` 发布）**——「显示控制」浮层删除「内容」文字标签，三段筛选器与下方开关行等宽、左右外缘对齐（内容行去除额外水平内边距）；「全量看板」改为复用 P2 的 `styles.button` 蓝色小按钮，保留分隔线、右对齐、去掉箭头。详见 §6.1。Issue #2 / #3 见 [P4 计划](plan/active/feature_sidebar_subscription_footer.md) §九。<br>
 > **v3.28（2026-12-19 统一刷新与失败语义，已随 `2.8.0` 发布）**——P1 / P2 / P4 的失败态统一改为按数据源连续失败 3 次才显示「数据获取失败」+ 重试，前 2 次保留旧数据不提示；P2 原有「任一接口失败即全屏重试、`/usage` 失败即清空表格」的 Issue #4 行为已推翻；P1 summary 失败 3 次后 Pill 文本改为「数据获取失败」；P4 API 行余额三态（`余额 —` / `余额 查询失败` / 开关关闭整段不渲染）。详见 §4.3、§4.7 与 [P4 计划](plan/active/feature_sidebar_subscription_footer.md) Issue #1。<br>
 > **v3.27（2026-12-18 P4 v2 续作，已实现 `2.7.1-local.3`）**——P4 由纯展示改为可点击触发器：点击在上方弹出「显示控制」浮层（内容分段 全部 / 仅订阅 / 仅 API、开关 输入框 Pill / 侧栏额度块、互斥提示「至少保留一个」、按钮「全量看板」跳 P3）；块内新增 API 行（短名 + 今日 + 余额，不画环）；订阅行紧凑化（环 14/2 → 10/1.5、间距 4 → 2 / 2 / 1px）；**名称只缩写三家**（`OpenCode Go` → `OC`、`Command Code` → `CC`、`OpenRouter` → `OR`），其余保留短名，`title` 与 `aria-label` 仍用全名；P3 设置胶囊新增「显示」行（三个开关）。详见 §6.1。实施计划与验收见 [P4 计划](plan/active/feature_sidebar_subscription_footer.md)。<br>
@@ -535,8 +536,8 @@ API 用量（按供应商）   卡片网格：名称 + QuotaGauge + 预算输入
 | 项 | 规格 |
 |---|---|
 | 位置 | 左侧栏底部、用户头像 / 设置入口上方（Remote 等底部入口装有则位于它们之上，未装时紧贴头像）；挂在宿主 `sidebar.footer.action` 槽位取 `wide`，渲染为贴在该槽位行上方的固定块，不依赖 Remote 是否安装，不改宿主 footer 的横向排布、不挤压既有入口 |
-| 范围 | `SummaryVM.providers` 中全部 `kind === 'subscription'` 的 provider，保持 VM 顺序；不做 provider 特判、不勾选、不筛选 |
-| 块内容 | 短名：VM `name` 去掉末尾 `Coding`（如 `GLM Coding` → `GLM`、`Kimi Coding` → `Kimi`），过长省略，`title` 保留 VM 全名；其后接 1–3 个窗口，窗口按 `5h → 周 → 月` 原序横排，标签 + InlineRing + 已用 %，窗口间用 U+30FB「・」且两侧不加空格 |
+| 范围 | `SummaryVM.providers` 中全部 `kind === 'subscription'` 的账号；同 family 相邻，主账号在前，派生账号按 `accountIndex` 排序 |
+| 块内容 | 短名基于 family VM name 去尾 `Coding`；序号 >1 时追加稳定编号（如 GLM / GLM2）；`title` 保留各账号 VM 全名。其后接 1–3 个窗口，窗口按 `5h → 周 → 月` 原序横排，标签 + InlineRing + 已用 %，窗口间用 U+30FB「・」且两侧不加空格 |
 | 复用 | 窗口节点用 P1 订阅段的 `SubWindow`（`showTime: false`、`ringSize: 14`、`ringStroke: 2`、`labelFontSize: 12`）及 `InlineRing` / `ProgressRing` / `windowLabel` / `fmtPercent`；**不新造环、数字或标签控件**，不改现有几何与对齐 |
 | 排版 | 全部文字与数字 12px / 16px 行盒（空窗文案沿用 P1 的 11px），`tabular-nums`；环 14/2、整体下移 0.75px；与 P1（§3、§2.6.1）同一基线口径 |
 | 阈值 | 与 P1 订阅段一致：`≥ 90%` 红、`80–89.9%` 黄、其余 normal 绿（`SUB_CRITICAL = 90`）；环与数字同色 |
@@ -560,7 +561,7 @@ API 用量（按供应商）   卡片网格：名称 + QuotaGauge + 预算输入
 | 内容模式 | prefs `sidebarQuotaMode` ∈ `all` / `subscription` / `api`（默认 `all`）；被过滤的一类整类不渲染、不占位；过滤后再判「行数 > 0」 |
 | API 行 | 全部 `kind === 'api'` provider，保持 VM 顺序：短名 + 「今日」金额 + 「余额」金额；标签 12px muted、金额 12px/600/`tabular-nums`；金额段右对齐不拆；**不画环**。余额为空 / 未配置 / 不支持时显示「余额 —」，查询失败显示「余额 查询失败」（local.6）；「账户余额」开关关闭时整段不渲染 |
 | 订阅行紧凑规格 | 环 `ringSize: 10` / `ringStroke: 1.5`（`SubWindow` 入参）；窗口内标签↔环↔百分比 gap 2；窗口组内窗口 gap 2；分隔符「・」两侧 margin 1px；名称↔窗口组 column-gap 3；字号不变（12px / 16px 行盒）；阈值与配色不变（`SUB_CRITICAL = 90`）。`SubWindow` / `InlineRing` 各加可选 `gap` 入参（默认 4），P1 输入框 Pill 保持 14/2 与 gap 4 |
-| 名称缩写 | **只缩写三家**：`OpenCode Go` → `OC`、`Command Code` → `CC`、`OpenRouter` → `OR`（API 行）；其余保留现有短名（`GLM` / `Kimi` / `MiniMax` / `DeepSeek` / `通义千问` 等），不做全量缩写表。查表按 `provider.id`（`opencode-go` / `command-code` / `openrouter`），未命中回退「去末尾 `Coding` + 省略」。缩写只改视觉文本：`title` 与块级 `aria-label` 仍用 VM 全名 |
+| 名称缩写 | **只缩写三家 family**：OpenCode Go → OC、Command Code → CC、OpenRouter → OR（API 行）；同 family 账号序号追加在短码后（OC2 / CC2）；其余使用 VM family 短名 + 序号。查表按 `family`，序号取 `accountIndex`，不依赖 active；缩写只改视觉文本，`title` 与块级 `aria-label` 仍用每账号 VM 全名 |
 | 换行 | 行容器保持 `flex-wrap: wrap` 自适应：名称 + 窗口组放得下就同一行，放不下时窗口组整组换到下一行（不拆窗口、不截断、无 `+N`）；不做固定两行。实测（最终规格）：264 / 280 / 420 三档五家订阅全部单行、块高均 193px、横向溢出 0；264 下各行余量 GLM 58 / Kimi 8 / OC 19 / CC 88 / MiniMax 55px。换行退化为第三方长名 / 更多窗口 / 更窄侧栏的兜底 |
 | 高度守卫 | 块 `max-height: 45vh` + 内部纵向滚动；滚动条贴块右缘，不影响底部入口 / 设置 |
 | 开关与同步 | prefs `showPill` / `showSidebarQuota`（默认 `true`）+ `sidebarQuotaMode`（默认 `all`）；P3 设置胶囊新增「显示」行承载三个开关（输入框 Pill / 侧栏额度块 / 账户余额），第 1 行只留刷新间隔；保存成功后 P1–P4 由共享 `vmStore` 本地合成 prefs 即时重渲染，不重取 `/summary`、不等刷新周期（Issue #1）；失败回滚并显示原因 |

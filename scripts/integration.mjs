@@ -71,7 +71,7 @@ function stopTree(child) {
 const now = Date.now()
 const budget = (amount, currency, used, percent) => ({ amount, used, remaining: Math.max(0, amount - used), percent, state: percent >= 1 ? 'over' : percent >= 0.8 ? 'warn' : 'ok', currency })
 const provider = (id, name, kind, currency, extra = {}) => ({
-  id, name, kind, currency, canSubscribe: id === 'zhipu' || id === 'moonshot',
+  id, name, kind, currency, family: id, accountIndex: 1, canSubscribe: id === 'zhipu' || id === 'moonshot',
   usage: { todayTokens: 12_000, monthTokens: 1_280_000, todayCost: 0.04, monthCost: 12.34, requests: 12 },
   ...extra,
 })
@@ -107,6 +107,13 @@ const subProviders = [
       { key: '5h', usedPercent: 12, resetAt: now + 2 * 3600_000 },
       { key: 'week', usedPercent: 34, resetAt: now + 4 * 86400_000 },
       { key: 'month', usedPercent: 58, resetAt: now + 18 * 86400_000 },
+    ],
+  }),
+  provider('opencode-go2', 'OpenCode Go 2', 'subscription', 'USD', {
+    family: 'opencode-go', accountIndex: 2,
+    windows: [
+      { key: '5h', usedPercent: 67, resetAt: now + 90 * 60_000 },
+      { key: 'week', usedPercent: 41, resetAt: now + 3 * 86400_000 },
     ],
   }),
   // MiniMax：双窗 + 双 Key 可切区；legacy ∞ 套餐无窗口，走「不限量」空态
@@ -267,8 +274,8 @@ let usageDelay = 0
 // 本地假更新源：让宿主从 <dir>/latest.json 读「最新版本」，不请求 npm registry。
 // 这样 /update 走真实后端路径，能测到「本地源 → 判定 → 提示 → 安装」整条链路。
 // 更新检测走真实链路：宿主直接请求 npm registry，不注入任何假版本源。
-// TOKEN_DASH_CURRENT_VERSION 把「当前版本」压到 2.1.0，让它对 registry 上的最新版判定为有新版本——
-// 这样集成测试覆盖的是真实的 registry 请求、真实的版本比较、真实的安装 spec，全程没有自造数据。
+// TOKEN_DASH_CURRENT_VERSION 单独压到 2.1.0，让真实 registry 最新版判定为可升级——
+// package version 本身由 PKG_VERSION 注入 SummaryVM；此旧 baseline 专门覆盖真实 npm update 检测。
 const UPDATE_BASELINE_VERSION = '2.1.0'
 const env = { ...process.env, DSH_HOME: home, TOKEN_DASH_CURRENT_VERSION: UPDATE_BASELINE_VERSION }
 let server
@@ -572,9 +579,10 @@ try {
   // 块级 aria-label 仍用 VM 全名（REQ-22）：OpenCode Go / GLM Coding 等出现全名，不用缩写 / 短名
   const subfootAria = await subfoot.getAttribute('aria-label')
   assert.ok(subfootAria.includes('GLM Coding') && subfootAria.includes('OpenCode Go'), `aria label must keep full VM names: ${subfootAria}`)
-  // 订阅 9 环（2+2+3+2+0）+ API 行不画环 → 9 个 svg；常驻滑杆图标已删除（Issue #1）
+  // 订阅行按 VM 窗口数绘环，API 行不画环；常驻滑杆图标已删除（Issue #1）
   const subfootRingCount = await subfoot.locator('svg').count()
-  assert.equal(subfootRingCount, 9, '9 subscription rings; API rows draw no ring and there is no hint icon')
+  const expectedSubfootRingCount = subProviders.reduce((sum, item) => sum + item.windows.length, 0)
+  assert.equal(subfootRingCount, expectedSubfootRingCount, 'subscription rings equal VM windows; API rows draw no ring and there is no hint icon')
   assert.equal(await subfoot.getByTestId('token-dash-subfoot-hint').count(), 0, 'hint icon must not render')
   assert.equal(await apiRowNodes.count(), apiProviders.length, 'one API row per api provider')
   // API 行：今日 + 余额；无余额 / 未配置 / 不支持的 provider 显示「余额 —」
@@ -604,6 +612,12 @@ try {
   const nameNode = opencodeRow.locator('span').first()
   assert.equal(await nameNode.getAttribute('title'), 'OpenCode Go', 'title keeps the full VM name')
   assert.equal(await nameNode.innerText(), 'OC')
+  const opencodeSecondRow = subfoot.getByTestId('token-dash-subfoot-row-opencode-go2')
+  assert.match(await opencodeSecondRow.innerText(), /OC2/, 'second OpenCode account shows OC2')
+  assert.equal(await opencodeSecondRow.locator('span').first().getAttribute('title'), 'OpenCode Go 2', 'second account title keeps its full name')
+  const p4SubscriptionOrder = await subfoot.locator('[data-testid^=token-dash-subfoot-row-]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid')))
+  const p4PrimaryIndex = p4SubscriptionOrder.indexOf('token-dash-subfoot-row-opencode-go')
+  assert.equal(p4SubscriptionOrder[p4PrimaryIndex + 1], 'token-dash-subfoot-row-opencode-go2', 'P4 groups same-family accounts together')
   const zhipuRow = subfoot.getByTestId('token-dash-subfoot-row-zhipu')
   assert.match(await zhipuRow.innerText(), /GLM/)
   assert.equal(await zhipuRow.locator('span').first().getAttribute('title'), 'GLM Coding')
@@ -1341,7 +1355,12 @@ try {
   await jsClick(panel.getByTestId('token-dash-refresh'))
   await tickIdle()
 
-  // P2 订阅态（Issue #3）：activeProviderId 指向 OpenCode Go（3 窗），验证同一套 12 / 8 节奏。
+  // P1 / P2 订阅态：activeProviderId 指向第二个 OpenCode 账号时，两处都用该账号名和窗口；再切回主账号验证布局。
+  currentSummary = { ...currentSummary, activeProviderId: 'opencode-go2' }
+  await jsClick(panel.getByTestId('token-dash-refresh'))
+  await tickIdle()
+  assert.match(await pill.getAttribute('aria-label'), /OpenCode Go 2/, 'P1 follows activeProviderId for the second account')
+  assert.match(await panel.getByTestId('token-dash-p2-provider').innerText(), /OpenCode Go 2/, 'P2 follows activeProviderId for the second account')
   currentSummary = { ...currentSummary, activeProviderId: 'opencode-go' }
   await jsClick(panel.getByTestId('token-dash-refresh'))
   await tickIdle()
@@ -1459,6 +1478,10 @@ try {
   // Two tables split by kind.
   assert.equal(await board.locator('[data-testid^=token-dash-budget-row-]').count(), apiProviders.length)
   assert.equal(await board.locator('[data-testid^=token-dash-quota-row-]').count(), subProviders.length)
+  const p3QuotaOrder = await board.locator('[data-testid^=token-dash-quota-row-]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-testid')))
+  const p3PrimaryIndex = p3QuotaOrder.indexOf('token-dash-quota-row-opencode-go')
+  assert.equal(p3QuotaOrder[p3PrimaryIndex + 1], 'token-dash-quota-row-opencode-go2', 'P3 groups same-family account cards together')
+  assert.equal(await board.getByTestId('token-dash-quota-row-opencode-go2').count(), 1)
   // Budget cards: always-visible input + gauge + three rows.
   assert.match(await board.getByTestId('token-dash-budget-input-deepseek-official').inputValue(), /^100(\.00)?$/)
   assert.match(await board.getByTestId('token-dash-budget-used-deepseek-official').innerText(), /12\.3%/)
@@ -2213,4 +2236,3 @@ try {
   if (!keep) rmSync(home, { recursive: true, force: true })
   if (failure !== null) throw failure
 }
-

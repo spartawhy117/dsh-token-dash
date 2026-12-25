@@ -278,8 +278,9 @@ export function repriceUnpriced(state, scope, kindOf = (id) => providerKind(id))
 /** 未填写时的默认预算，按 provider 币种；只在 VM 内生效，不写盘。 */
 export const DEFAULT_BUDGET = 100
 
-function budgetFor(prefs, providerId, currency) {
+function budgetFor(prefs, providerId, currency, family = providerId) {
   const map = prefs?.budgets?.[providerId]
+    ?? (family === providerId ? undefined : prefs?.budgets?.[family])
   const explicitZero = map?.amount === 0
   let amount = num(map?.amount)
   let state = 'unset'
@@ -322,44 +323,64 @@ function emptyTotals() {
   return { cost: 0, estimated: 0, requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, hitRate: null }
 }
 
-/** 行内与 0 桶共用：声明 > 快照 > registry，不写死 CNY。 */
-function usageCurrency(providerId, meta, prefs) {
-  const declared = prefs?.providerCurrency?.[providerId]
+/** providerCurrency 的账号键 > family 键（只接受 USD / CNY 两种合法声明）。 */
+function declaredCurrency(prefs, providerId, family) {
+  const byAccount = prefs?.providerCurrency?.[providerId]
+  if (byAccount === 'USD' || byAccount === 'CNY') return byAccount
+  if (family === providerId) return undefined
+  const byFamily = prefs?.providerCurrency?.[family]
+  return byFamily === 'USD' || byFamily === 'CNY' ? byFamily : undefined
+}
+
+/** 行内与 0 桶共用：声明（账号键 → family 键）> 快照 > family registry，不写死 CNY。 */
+function usageCurrency(providerId, meta, prefs, family = providerId) {
+  const declared = declaredCurrency(prefs, providerId, family)
   if (declared === 'USD' || declared === 'CNY') return declared
   if (meta?.currency === 'USD') return 'USD'
   if (meta?.currency === 'CNY') return 'CNY'
-  return providerCurrency(providerId)
+  return providerCurrency(family)
 }
 
 /** 币种来源只影响展示文案，不参与计算（BND-10）。 */
-function currencySourceOf(prefs, providerId, meta) {
-  const declared = prefs?.providerCurrency?.[providerId]
+function currencySourceOf(prefs, providerId, meta, family = providerId) {
+  const declared = declaredCurrency(prefs, providerId, family)
   if (declared === 'USD' || declared === 'CNY') return 'prefs'
   if (meta?.currency === 'USD' || meta?.currency === 'CNY') return 'snapshot'
   return 'community'
 }
 
 /**
- * prefs 显式覆盖 > 快照确定的 mode > 历史固化值 > registry 静态声明 > api。
+ * prefs 显式覆盖（账号键 > family 键）> 当前适配器快照 mode > 历史固化值（派生账号跳过）> registry 静态声明 > api。
  * `meta.kind` 是 adapter 规整后的回声值（非订阅一律 `api`），不能当作"探测到了 api"的证据。
  */
-export function resolveProviderKind(state, prefs, providerId, meta) {
+export function resolveProviderKind(state, prefs, providerId, meta, registry) {
   const id = normalizeProvider(providerId)
-  const explicit = prefs?.billingModes?.[id]
+  const account = registry?.byId?.[id]
+  const family = account?.family ?? id
+  const derived = account?.primary === false
+  const explicit = prefs?.billingModes?.[id] ?? (family === id ? undefined : prefs?.billingModes?.[family])
   if (BILLING_MODES.has(explicit)) return explicit
   if (BILLING_MODES.has(meta?.mode)) return meta.mode
+  if (derived) return 'api'
   const stamped = state?.providerKinds?.[id]
   if (BILLING_MODES.has(stamped)) return stamped
-  return providerKind(id)
+  return providerKind(family)
 }
 
-/** 只固化"探测确定"的形态；unknown 不覆盖历史，返回是否有变化。 */
-export function stampProviderKinds(state, snapshots) {
+/** 只固化"探测确定"的形态；unknown 不覆盖历史，派生账号不参与固化，返回是否有变化。 */
+export function stampProviderKinds(state, snapshots, registry) {
+  const derivedIds = registry?.derivedIds ?? []
+  const derived = new Set(
+    Array.isArray(derivedIds)
+      ? derivedIds.map((id) => normalizeProvider(id))
+      : [...derivedIds].map((id) => normalizeProvider(id)),
+  )
   state.providerKinds ??= {}
   let changed = false
   for (const item of snapshots ?? []) {
     const id = normalizeProvider(item?.id ?? item?.provider)
     if (id === 'unknown' || !BILLING_MODES.has(item?.mode)) continue
+    if (derived.has(id)) continue
     if (state.providerKinds[id] === item.mode) continue
     state.providerKinds[id] = item.mode
     changed = true
@@ -419,7 +440,7 @@ export function buildMonthlySeries(series) {
  * Range-only aggregation for P2. Unlike buildSummary this never adds
  * "configured but unused" default rows, and it does not touch month budgets.
  */
-export function buildUsage(state, prefs, range, now, providerInfoInput) {
+export function buildUsage(state, prefs, range, now, providerInfoInput, registry) {
   const allowed = new Set(['today', '7d', '30d', 'all'])
   const selected = allowed.has(range) ? range : 'today'
   const todayKey = localDayKey(now)
@@ -432,6 +453,9 @@ export function buildUsage(state, prefs, range, now, providerInfoInput) {
       .filter(([, mode]) => mode === 'hide')
       .map(([id]) => normalizeProvider(id)),
   )
+  // billingModes / providerCurrency 的账号键 → family 键回退（family 来自本轮 registry）。
+  const familyOf = (id) => registry?.byId?.[id]?.family ?? id
+  const isHidden = (id) => hidden.has(id) || hidden.has(familyOf(id))
   const info = new Map()
   for (const item of normalizeProviderInfo(providerInfoInput)) {
     const id = normalizeProvider(item.id ?? item.provider)
@@ -460,11 +484,11 @@ export function buildUsage(state, prefs, range, now, providerInfoInput) {
     return point
   }
   const add = (providerId, modelId, row, point, ts = now) => {
-    if (hidden.has(providerId)) return
+    if (isHidden(providerId)) return
     const meta = info.get(providerId)
-    const kind = resolveProviderKind(state, prefs, providerId, meta)
+    const kind = resolveProviderKind(state, prefs, providerId, meta, registry)
     const billable = kind === 'api'
-    const currency = usageCurrency(providerId, meta, prefs)
+    const currency = usageCurrency(providerId, meta, prefs, familyOf(providerId))
     // Issue #3：切换区域后只看当前币种的账；另一币种的历史行留在 daily.json，切回即恢复
     const rowCurrency = row.currency === 'USD' || row.currency === 'CNY' ? row.currency : currency
     if (rowCurrency !== currency) return
@@ -513,7 +537,7 @@ export function buildUsage(state, prefs, range, now, providerInfoInput) {
     entry.rows = (entry.rows ?? 0) + 1
     entry.kind = kind
     entry.currency = currency
-    entry.currencySource = currencySourceOf(prefs, providerId, meta)
+    entry.currencySource = currencySourceOf(prefs, providerId, meta, familyOf(providerId))
     models.set(key, entry)
     const rowTokens = num(row.input) + num(row.cacheRead) + num(row.cacheWrite) + num(row.output)
     point.requests += num(row.requests)
@@ -587,8 +611,8 @@ export function buildUsage(state, prefs, range, now, providerInfoInput) {
 
   // 已检测 provider 先占位 0 桶：范围无消耗（或只有订阅）时两格卡仍要显示 ¥0.00 而不是空白
   for (const [providerId, meta] of info) {
-    if (hidden.has(providerId)) continue
-    totals[usageCurrency(providerId, meta)] ??= emptyTotals()
+    if (isHidden(providerId)) continue
+    totals[usageCurrency(providerId, meta, prefs, familyOf(providerId))] ??= emptyTotals()
   }
   if (Object.keys(totals).length === 0) totals.CNY = emptyTotals()
   for (const row of rows) {
@@ -663,7 +687,7 @@ function displayTogglesOf(prefs) {
   return { showPill: pill, showSidebarQuota }
 }
 
-export function buildSummary(state, prefs, now, providerInfoInput, activeProvider = null, recentProvider = null) {
+export function buildSummary(state, prefs, now, providerInfoInput, activeProvider = null, recentProvider = null, registry = null) {
   const month = localMonthKey(now)
   const todayKey = localDayKey(now)
   const providerMap = new Map()
@@ -675,26 +699,32 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
       .filter(([, mode]) => mode === 'hide')
       .map(([id]) => normalizeProvider(id)),
   )
+  // 账号键 → family 键回退；family 来自本轮不可变 registry（主账号 id === family）。
+  const familyOf = (id) => registry?.byId?.[id]?.family ?? id
+  const isHidden = (id) => hidden.has(id) || hidden.has(familyOf(id))
+  const derivedAccount = (id) => registry?.byId?.[id]?.primary === false
 
   for (const item of providerInfo) {
     // mode 是快照内部字段，剥离后不进入 VM
     // _stale 是快照内部字段：剥离后以只读 stale 进 VM（与 mode 同口径）
     const { plans: legacyPlans, mode: _mode, _stale: _rawStale, ...info } = item
     const id = normalizeProvider(info.id ?? info.provider)
-    if (id === 'unknown' || hidden.has(id)) continue
-    const kind = resolveProviderKind(state, prefs, id, item)
-    const currency = usageCurrency(id, item, prefs)
+    if (id === 'unknown' || isHidden(id)) continue
+    const kind = resolveProviderKind(state, prefs, id, item, registry)
+    const family = familyOf(id)
+    const currency = usageCurrency(id, item, prefs, family)
     const base = providerMap.get(id) ?? providerEmpty(id, kind)
     providerMap.set(id, {
       ...base,
       ...info,
       id,
+      family,
       stale: _rawStale === true,
       name: info.name ?? providerLabel(id),
       kind,
       canSubscribe: canBeSubscription(id),
       currency,
-      currencySource: currencySourceOf(prefs, id, item),
+      currencySource: currencySourceOf(prefs, id, item, family),
       usage: { ...base.usage, ...(info.usage ?? {}) },
       balance: info.balance ?? base.balance,
       windows: info.windows ?? legacyPlans ?? base.windows ?? [],
@@ -705,7 +735,7 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
   const unpriced = []
   const accumulate = (providerId, modelId, row, isToday, dayTs) => {
     const meta = providerInfo.find((item) => normalizeProvider(item.id ?? item.provider) === providerId)
-    const kind = resolveProviderKind(state, prefs, providerId, meta)
+    const kind = resolveProviderKind(state, prefs, providerId, meta, registry)
     const provider = providerMap.get(providerId) ?? providerEmpty(providerId, kind)
     providerMap.set(providerId, provider)
     // Issue #3：与 buildUsage 同口径——只统计与 provider 当前币种一致的行
@@ -791,12 +821,12 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
       if (providerId === 'unknown') {
         for (const [rawModel, row] of Object.entries(providerBucket.models ?? {})) {
           const owner = providerFromModel(rawModel)
-          if (owner === null || hidden.has(owner)) continue
+          if (owner === null || isHidden(owner)) continue
           accumulate(owner, normalizeModel(rawModel), row, isToday, Date.parse(dayKey))
         }
         continue
       }
-      if (hidden.has(providerId)) continue
+      if (isHidden(providerId)) continue
       for (const [rawModel, row] of Object.entries(providerBucket.models ?? {})) {
         accumulate(providerId, normalizeModel(rawModel), row, isToday, Date.parse(dayKey))
       }
@@ -808,7 +838,9 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
   // '-' 占位（中转无默认模型）在该 provider 出现任何真实模型行后不再补
   for (const info of providerInfo) {
     const id = normalizeProvider(info.id ?? info.provider)
-    if (id === 'unknown' || hidden.has(id)) continue
+    if (id === 'unknown' || isHidden(id)) continue
+    // 派生账号不补「配置即可见」默认模型占位行：只有主账号沿用现有补行规则
+    if (derivedAccount(id)) continue
     const fallbackModel = defaultModelFor(id)
     if (fallbackModel === undefined) continue
     const key = `${id}:${fallbackModel}`
@@ -856,8 +888,29 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
   })
   models.sort((a, b) => b.cost - a.cost)
 
+  // 账号序号：主账号（registry.byId[id].primary === true，或 registry 缺该 id 时的主键 id === family）
+  // 显式固定为 1，其余派生账号在同 family 内按 id 稳定编号（从 2 起），不依赖 id 与 family 的字典序。
+  const accountIndex = new Map()
+  const primaryOf = (id) => registry?.byId?.[id]?.primary === true
+  const isPrimaryAccount = (id) => (registry?.byId?.[id] !== undefined
+    ? primaryOf(id)
+    : id === (providerMap.get(id)?.family ?? id))
+  const byFamily = new Map()
+  for (const provider of providerMap.values()) {
+    const family = provider.family ?? provider.id
+    if (isPrimaryAccount(provider.id)) {
+      accountIndex.set(provider.id, 1)
+      continue
+    }
+    if (!byFamily.has(family)) byFamily.set(family, [])
+    byFamily.get(family).push(provider.id)
+  }
+  for (const ids of byFamily.values()) {
+    ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    ids.forEach((id, index) => accountIndex.set(id, index + 2))
+  }
   const providers = [...providerMap.values()].map((provider) => {
-    const budget = provider.kind === 'api' ? budgetFor(prefs, provider.id, provider.currency) : undefined
+    const budget = provider.kind === 'api' ? budgetFor(prefs, provider.id, provider.currency, provider.family ?? provider.id) : undefined
     if (budget !== undefined) {
       budget.used = round2(provider.usage.monthCost)
       budget.remaining = round2(Math.max(0, budget.amount - budget.used))
@@ -868,7 +921,7 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
     provider.usage.monthCost = round2(provider.usage.monthCost)
     // 估算值与 monthCost 同步收敛到分位，保证与 /usage 明细口径逐位可对账（Issue #3）
     provider.usage.monthEstimate = round2(provider.usage.monthEstimate ?? 0)
-    return { ...provider, budget }
+    return { ...provider, family: provider.family ?? provider.id, accountIndex: accountIndex.get(provider.id) ?? 1, budget }
   })
   // 选卡口径三级回退：前端显式选择 → 最近观测 → 记账口径 → 首卡。
   // 记账口径 state.currentProvider 只在记账时更新（切供应商未发消息则仍是旧值），不能单独作为依据。

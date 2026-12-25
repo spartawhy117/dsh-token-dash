@@ -2095,27 +2095,74 @@ window.__ModuleLoader__.load({
       return [h('span', { key: 'subgroup', style: styles.pillGroup }, nodes)]
     }
 
-    /** P4：全部订阅 provider，保持 SummaryVM 顺序；不排序、不去重、不筛选。 */
+    /** P4：全部订阅 provider（筛选后按 family 相邻分组，组内主账号在前、其余按 accountIndex）。 */
     function subscriptionProviders(providers) {
-      return (Array.isArray(providers) ? providers : []).filter((provider) => provider?.kind === 'subscription')
+      return groupByFamily((Array.isArray(providers) ? providers : []).filter((provider) => provider?.kind === 'subscription'))
+    }
+
+    /** 账号所属 family：VM 冻结字段 `family` 优先，缺省回退 `id`（主账号 id === family）。 */
+    function familyOf(provider) {
+      const family = provider?.family
+      if (typeof family === 'string' && family !== '') return family
+      return provider?.id
+    }
+
+    /** 账号稳定序号：VM 冻结字段 `accountIndex`（同 family 内按 id 排序，主账号 1）；非法值按 1。 */
+    function accountIndexOf(provider) {
+      const index = Number(provider?.accountIndex)
+      return Number.isFinite(index) && index > 1 ? index : 1
+    }
+
+    /**
+     * 同 family 相邻分组（REQ-07）：family 顺序取首个出现位置，组内主账号在前、其余按 accountIndex。
+     * 组内按 `id` 作最终稳定键：只有组内会排序，因此切换选卡不改变任何账号的相对位置。
+     */
+    function groupByFamily(providers) {
+      const list = Array.isArray(providers) ? providers : []
+      const groups = new Map()
+      for (const provider of list) {
+        const family = familyOf(provider)
+        const key = typeof family === 'string' ? family : String(provider?.id ?? '')
+        const bucket = groups.get(key)
+        if (bucket === undefined) groups.set(key, [provider])
+        else bucket.push(provider)
+      }
+      const out = []
+      for (const bucket of groups.values()) {
+        bucket.sort((a, b) => {
+          const primary = Number(b?.accountIndex === 1) - Number(a?.accountIndex === 1)
+          if (primary !== 0) return primary
+          const index = accountIndexOf(a) - accountIndexOf(b)
+          if (index !== 0) return index
+          return String(a?.id ?? '').localeCompare(String(b?.id ?? ''))
+        })
+        out.push(...bucket)
+      }
+      return out
     }
 
     /** P4 短名：去掉名称末尾的 Coding 后缀（GLM Coding → GLM、Kimi Coding → Kimi）；结果为空时回退原名。 */
     function subscriptionDisplayName(provider) {
       const raw = String(provider?.name ?? provider?.id ?? '').trim()
       if (raw === '') return ''
-      const short = raw.replace(/\s*coding$/i, '').trim()
+      const short = raw.replace(/\s*coding(\s+\d+)?$/i, '').trim()
       return short === '' ? raw : short
     }
 
-    /** 三家缩写码（REQ-22）：只缩写最长的三家，按 provider.id 查；不做全量缩写表。 */
+    /** 三家缩写码（REQ-22）：只缩写最长的三家，按 provider.family 查；不做全量缩写表。 */
     const PROVIDER_SHORT = { 'opencode-go': 'OC', 'command-code': 'CC', openrouter: 'OR' }
 
-    /** P4 展示名：订阅行与 API 行共用；命中缩写码优先，未命中回退 subscriptionDisplayName（title 仍用 VM 全名）。 */
+    /** P4 展示名：订阅行与 API 行共用；按 provider.family（缺省回退 id）命中缩写码，accountIndex > 1 追加稳定序号；未命中回退 subscriptionDisplayName（title 仍用 VM 全名）。 */
     function quotaDisplayName(provider, shortTable = PROVIDER_SHORT) {
-      const id = provider?.id
-      if (typeof id === 'string' && shortTable !== null && Object.prototype.hasOwnProperty.call(shortTable, id)) return shortTable[id]
-      return subscriptionDisplayName(provider)
+      const family = familyOf(provider)
+      const index = accountIndexOf(provider)
+      const short = typeof family === 'string' && shortTable !== null && Object.prototype.hasOwnProperty.call(shortTable, family)
+        ? shortTable[family]
+        : null
+      if (short !== null) return index > 1 ? `${short}${index}` : short
+      const base = subscriptionDisplayName(provider)
+      if (!(index > 1)) return base
+      return /\d$/.test(base) ? base : `${base}${index}`
     }
 
     /** P4 内容模式白名单（REQ-20）：只接受 all / subscription / api，非法值回落 all。 */
@@ -3343,10 +3390,10 @@ window.__ModuleLoader__.load({
       }))
     }
 
-    /** P3 订阅卡：每 provider 一张，窗口按实际数量一排等分。 */
+    /** P3 订阅卡：每账号一张，同 family 相邻分组（主账号在前、其余按 accountIndex）；窗口按实际数量一排等分。 */
     function QuotaTable({ providers, prefs, onSave }) {
       return h('div', { 'data-testid': 'token-dash-quota-table', style: styles.quotaCards },
-        ...providers.map((provider) => {
+        ...groupByFamily(providers).map((provider) => {
           const windows = Array.isArray(provider.windows) ? provider.windows : []
           return h('div', {
             key: provider.id, 'data-testid': `token-dash-quota-row-${provider.id}`, style: styles.quotaCard,

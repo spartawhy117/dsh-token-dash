@@ -4,6 +4,30 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Each entry leads with its topic, then the change and its result; format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.9.0] - 2026-12-26
+
+### 中文
+
+#### 新增
+
+- 同厂商多订阅账号：在 DSH Models 中为同一订阅商新增并启用路由，设置命中支持主机的 `baseURL` 和独立 `apiKeyEnv` / Key；有效配额返回后，每条路由分别显示窗口与预算。
+
+#### 修改
+
+- 订阅额度失败处理：派生账号无有效额度窗口时不生成订阅卡，也不改走 Sub2API 余额；曾成功的窗口在同进程重查失败时保留并标记为过期。
+- 桌面安装说明：改为从 DSH「插件」页添加，适配 Desktop 应用独占管理的 profile。
+
+### English
+
+#### Added
+
+- Multiple subscription accounts: add and enable another DSH Models route for a supported subscription family, set a matching `baseURL` and its own `apiKeyEnv` / key, and each route appears separately after returning valid quota windows.
+
+#### Changes
+
+- Subscription quota failures: a derived account without valid quota windows does not create a subscription card or fall back to a Sub2API balance; a previously successful window remains available as stale data after a failed recheck in the same process.
+- Desktop installation: use DSH's **Plugins** page to add the package, matching the app-managed desktop profile.
+
 ## [2.8.2] - 2026-12-21
 
 ### 中文

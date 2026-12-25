@@ -4,6 +4,7 @@
  */
 import { isSupportedProvider, normalizeProvider, providerCurrency, providerLabel } from './providers.js'
 import { deriveKeyRef, isSub2ApiShape, parseSub2ApiBalance, usageUrl } from './custom-balance.js'
+import { accountQuotaUrls, deriveAccountFamily } from './accounts.js'
 import {
   GLM_QUOTA_CN,
   KIMI_USAGES_CN,
@@ -335,29 +336,36 @@ async function requestFirstOk(urls, headers, timeoutMs) {
   throw lastError ?? new Error('no-endpoint')
 }
 
-async function glm(ctx, prefs) {
+async function glm(ctx, prefs, account) {
   const source = sourceOf('zhipu')
-  const keys = await resolveKeys(ctx, ['ZAI_CODING_CN_API_KEY', 'ZHIPU_API_KEY', 'GLM_API_KEY', 'ZAI_API_KEY'])
+  const derived = isDerived(account)
+  const keys = derived
+    ? await resolveKeys(ctx, account.credentialRef ? [account.credentialRef] : [])
+    : await resolveKeys(ctx, ['ZAI_CODING_CN_API_KEY', 'ZHIPU_API_KEY', 'GLM_API_KEY', 'ZAI_API_KEY'])
   if (keys.length === 0) return null
-  const resolved = resolveRegion('zhipu', keys.map((key) => key.name), source, prefs)
-  const key = pickKey(keys, source, resolved.region)
+  const resolved = derived
+    ? { region: account.region ?? 'cn', source: 'route' }
+    : resolveRegion('zhipu', keys.map((key) => key.name), source, prefs)
+  const key = derived ? keys[0] : pickKey(keys, source, resolved.region)
   const profile = regionProfileOf('zhipu', resolved.region) ?? { currency: 'CNY', quota: [GLM_QUOTA] }
   const currency = profile.currency
   const base = {
-    id: 'zhipu',
+    id: account.id,
+    ...(derived ? { account: account.id, family: account.family } : {}),
     currency,
     region: resolved.region,
-    regions: source?.regions ?? REGION_IDS,
+    regions: derived ? [resolved.region] : (source?.regions ?? REGION_IDS),
     regionSource: resolved.source,
   }
-  const mode = prefs?.billingModes?.zhipu
+  const mode = prefs?.billingModes?.[account.id] ?? (derived ? prefs?.billingModes?.[account.family] : prefs?.billingModes?.zhipu)
   if (mode === 'api') return { ...base, kind: 'api', mode: 'api' }
   // 手动覆盖为订阅时，quota 失败/无窗口仍保留订阅卡（显示“套餐查询失败”），不回落 api。
-  const subscription = { ...base, name: 'GLM Coding', kind: 'subscription', mode: 'subscription' }
+  const subscription = { ...base, name: accountNameOf(account, source), kind: 'subscription', mode: 'subscription' }
   const subscriptionFallback = mode === 'subscription' ? { ...subscription, plans: [] } : null
   const unknown = { ...base, kind: 'api', mode: 'unknown' }
+  const quotaUrls = derived ? filterQuotaUrls(profile.quota, account).allowed : profile.quota
   try {
-    const body = await requestFirstOk(profile.quota, { authorization: key.value })
+    const body = await requestFirstOk(quotaUrls, { authorization: key.value })
     // 鉴权 / 业务失败都是 200 + body.code（GLM 恒 200），必须先分类再看窗口
     const business = glmBusinessError(body)
     if (business !== null) return { ...(subscriptionFallback ?? unknown), _quotaError: business }
@@ -374,26 +382,33 @@ async function glm(ctx, prefs) {
  * Kimi Coding 配额查询。
  * 返回 { state }：'no-key'（无 Coding Key 或显式 api 模式）、'ok'（含 entry）、'fallback'（自动模式下配额失败，走按量路径）。
  */
-async function kimiCodingQuota(ctx, prefs) {
+async function kimiCodingQuota(ctx, prefs, account = primaryAccount(sourceOf('moonshot'))) {
   const source = sourceOf('moonshot')
-  const keys = await resolveKeys(ctx, ['KIMI_API_KEY', 'KIMI_CODING_API_KEY'])
+  const derived = isDerived(account)
+  const keys = derived
+    ? await resolveKeys(ctx, account.credentialRef ? [account.credentialRef] : [])
+    : await resolveKeys(ctx, ['KIMI_API_KEY', 'KIMI_CODING_API_KEY'])
   if (keys.length === 0) return { state: 'no-key' }
-  const mode = prefs?.billingModes?.moonshot
+  const mode = prefs?.billingModes?.[account.id] ?? (derived ? prefs?.billingModes?.[account.family] : prefs?.billingModes?.moonshot)
   if (mode === 'api') return { state: 'no-key' }
-  const resolved = resolveRegion('moonshot', keys.map((key) => key.name), source, prefs)
-  const key = pickKey(keys, source, resolved.region)
+  const resolved = derived
+    ? { region: account.region ?? 'cn', source: 'route' }
+    : resolveRegion('moonshot', keys.map((key) => key.name), source, prefs)
+  const key = derived ? keys[0] : pickKey(keys, source, resolved.region)
   const profile = regionProfileOf('moonshot', resolved.region) ?? { currency: 'CNY', quota: [KIMI_USAGES] }
   const base = {
-    id: 'moonshot',
-    name: 'Kimi Coding',
+    id: account.id,
+    name: derived ? accountNameOf(account, source) : 'Kimi Coding',
+    ...(derived ? { account: account.id, family: account.family } : {}),
     currency: profile.currency,
     region: resolved.region,
-    regions: source?.regions ?? REGION_IDS,
+    regions: derived ? [resolved.region] : (source?.regions ?? REGION_IDS),
     regionSource: resolved.source,
   }
+  const quotaUrls = derived ? filterQuotaUrls(profile.quota, account).allowed : profile.quota
   let quotaError = null
   try {
-    const body = await requestFirstOk(profile.quota, { authorization: `Bearer ${key.value}`, 'user-agent': KIMI_UA })
+    const body = await requestFirstOk(quotaUrls, { authorization: `Bearer ${key.value}`, 'user-agent': KIMI_UA })
     const windows = parseKimiQuota(body)
     if (windows.length > 0) return { state: 'ok', entry: { ...base, kind: 'subscription', mode: 'subscription', plans: windows } }
     quotaError = { kind: 'parse' }
@@ -404,23 +419,36 @@ async function kimiCodingQuota(ctx, prefs) {
   return { state: 'fallback', quotaError, region: resolved.region, regionSource: resolved.source, currency: profile.currency }
 }
 
-async function kimi(ctx, prefs) {
-  const quota = await kimiCodingQuota(ctx, prefs)
+async function kimi(ctx, prefs, account) {
+  const source = sourceOf('moonshot')
+  const current = account ?? primaryAccount(source)
+  const derived = isDerived(current)
+  const quota = await kimiCodingQuota(ctx, prefs, current)
   if (quota.state === 'ok') return quota.entry
   const quotaError = quota.quotaError ?? null
-  const normal = await resolveKey(ctx, ['MOONSHOT_API_KEY'])
+  // 派生账号没有 Moonshot 余额通道：只查该路由自己的 Key 与同主机 Coding 配额。
+  const derivedNow = current?.primary === false
+  const normal = derivedNow ? undefined : await resolveKey(ctx, ['MOONSHOT_API_KEY'])
   if (normal === undefined) {
-    return quota.state === 'no-key'
-      ? null
-      : { id: 'moonshot', kind: 'api', mode: 'unknown', currency: quota.currency ?? 'CNY', region: quota.region, regions: sourceOf('moonshot')?.regions ?? REGION_IDS, _quotaError: quotaError }
+    if (quota.state === 'no-key') return null
+    return {
+      id: current.id,
+      ...(derived ? { account: current.id, family: current.family } : {}),
+      kind: 'api',
+      mode: 'unknown',
+      currency: quota.currency ?? 'CNY',
+      region: quota.region,
+      regions: derived ? (quota.region === undefined ? [] : [quota.region]) : (source?.regions ?? REGION_IDS),
+      regionSource: quota.regionSource,
+      _quotaError: quotaError,
+    }
   }
-  const source = sourceOf('moonshot')
   // 余额 host 随区域：Kimi Coding 与 Moonshot 平台同区配对
   const resolved = resolveRegion('moonshot', [normal.name], source, prefs)
   const profile = regionProfileOf('moonshot', resolved.region) ?? { currency: 'CNY', balanceHost: KIMI_BALANCE }
   const currency = profile.currency
   const base = {
-    id: 'moonshot', kind: 'api', mode: 'unknown', currency,
+    id: current.id, kind: 'api', mode: 'unknown', currency,
     region: resolved.region, regions: source?.regions ?? REGION_IDS, regionSource: resolved.source,
     _quotaError: quotaError,
   }
@@ -490,15 +518,24 @@ async function openrouter(ctx) {
 }
 
 /** Qwen 仅按量；区域由凭据名决定（国际站 Key → global / USD），无请求。 */
-async function qwen(ctx, prefs) {
+async function qwen(ctx, prefs, account = primaryAccount(sourceOf('qwen'))) {
   const source = sourceOf('qwen')
-  const keys = await resolveKeys(ctx, ['DASHSCOPE_INTL_API_KEY', 'DASHSCOPE_API_KEY', 'QWEN_API_KEY'])
+  const derived = isDerived(account)
+  const keys = derived
+    ? await resolveKeys(ctx, account.credentialRef ? [account.credentialRef] : [])
+    : await resolveKeys(ctx, ['DASHSCOPE_INTL_API_KEY', 'DASHSCOPE_API_KEY', 'QWEN_API_KEY'])
   if (keys.length === 0) return null
-  const resolved = resolveRegion('qwen', keys.map((key) => key.name), source, prefs)
+  const resolved = derived
+    ? { region: account.region ?? 'cn', source: 'route' }
+    : resolveRegion('qwen', keys.map((key) => key.name), source, prefs)
   const currency = regionProfileOf('qwen', resolved.region)?.currency ?? 'CNY'
   return {
-    id: 'qwen', kind: 'api', currency,
-    region: resolved.region, regions: source?.regions ?? REGION_IDS, regionSource: resolved.source,
+    id: account.id,
+    ...(derived ? { account: account.id, family: account.family } : {}),
+    kind: 'api', currency,
+    region: resolved.region,
+    regions: derived ? [resolved.region] : (source?.regions ?? REGION_IDS),
+    regionSource: resolved.source,
     balance: { amount: null, status: 'unsupported', currency, updatedAt: Date.now() },
   }
 }
@@ -509,12 +546,46 @@ function isFallbackError(error) {
   return error.status === 404 || error.status === 405 || error.status >= 500
 }
 
-/** 解析 refs 中所有可用的 Key（refs 顺序）；region 提示同时用于探测顺序与「哪个区用哪把 Key」。 */
-async function resolveCredentialSet(ctx, source) {
+function primaryAccount(source) {
+  return { id: source.id, family: source.id, primary: true, region: null }
+}
+
+const ACCOUNT_SUFFIXES = ['_GO', '2', '_2']
+
+/** 派生账号的显示名：profile.displayName → 活跃路由名 → 路由 id（主账号沿用 providerLabel）。 */
+function accountNameOf(account, source) {
+  const base = account.family === 'zhipu' ? 'GLM Coding' : providerLabel(account.family)
+  if (account.primary === true) return base
+  const display = typeof account.profile?.displayName === 'string' ? account.profile.displayName.trim() : ''
+  if (display !== '') return display
+  if (typeof account.name === 'string' && account.name.trim() !== '') return account.name.trim()
+  const id = String(account.id ?? '').toLowerCase()
+  if (id === account.family) return base
+  if (id.startsWith(account.family) && ACCOUNT_SUFFIXES.includes(id.slice(account.family.length))) {
+    const suffix = id.slice(account.family.length).replace(/^_/, '').replace(/^GO/, '')
+    return `${base} ${suffix || 2}`
+  }
+  return account.id
+}
+
+function accountPinKey(account, credentialName) {
+  return account?.primary === false ? `${account.id}:${credentialName}` : `${account?.id ?? ''}:${credentialName}`
+}
+
+function isDerived(account) {
+  return account?.primary === false
+}
+
+/** 解析 refs 中所有可用的 Key（refs 顺序）；region 提示同时用于探测顺序与「哪个区用哪把 Key」。
+ * 派生账号只解析自己的单个 ref，不回退主账号 refs。 */
+async function resolveCredentialSet(ctx, source, account) {
+  const refs = account?.primary === false
+    ? (typeof account.credentialRef === 'string' && account.credentialRef !== '' ? [account.credentialRef] : [])
+    : source.credential?.refs ?? []
   const hits = []
-  for (const ref of source.credential?.refs ?? []) {
+  for (const ref of refs) {
     const hit = await resolveKey(ctx, [ref])
-    if (hit !== undefined) hits.push({ ...hit, region: source.quota.hint?.[ref] })
+    if (hit !== undefined) hits.push({ ...hit, region: account?.primary === false ? account.region ?? undefined : source.quota.hint?.[ref] })
   }
   return hits
 }
@@ -537,6 +608,22 @@ function regionCandidates(source, prefs, hits) {
   return [first, ...ids.filter((id) => id !== first)].map((region) => ({ region, hit: byRegion.get(region) ?? hits[0] }))
 }
 
+/**
+ * 派生账号的区域固定为 routeHost 声明的 region，只返回该区，不做跨区探测。
+ * 同一把 Key 可能命中多区，pin 键仍按账号 + 凭据名隔离（accountPinKey）。
+ */
+function derivedRegionCandidates(source, account, hits) {
+  const ids = Object.keys(source.quota.regions ?? {})
+  if (ids.length === 0) return [{ region: null, hit: hits[0] }]
+  const region = account.region ?? null
+  if (region !== null && ids.includes(region)) {
+    const hit = hits.find((item) => item.region === region) ?? hits[0]
+    return [{ region, hit }]
+  }
+  // 区域未知时退回首个可用区，不再跨区探测（账号级隔离，不共享 pin）。
+  return [{ region: null, hit: hits[0] }]
+}
+
 function keyKindOf(source, key) {
   for (const [prefix, kind] of source.quota.keyKinds ?? []) {
     if (key.startsWith(prefix)) return kind
@@ -544,36 +631,77 @@ function keyKindOf(source, key) {
   return null
 }
 
+/** URL 的全部 host：主域失败按回退矩阵换同区备域，不跨区。 */
+function urlHostOf(url) {
+  try { return new URL(url).hostname.toLowerCase() } catch { return '' }
+}
+
+function routeHostOf(baseURL) {
+  try {
+    const url = new URL(String(baseURL ?? ''))
+    return url.protocol === 'https:' ? url.hostname.toLowerCase() : ''
+  } catch { return '' }
+}
+
+/** 派生账号只保留与 routeHost 同主机的 quota URL；主账号返回原列表。 */
+function filterQuotaUrls(urls, account) {
+  const list = (Array.isArray(urls) ? urls : []).filter((url) => typeof url === 'string')
+  if (!isDerived(account)) return { allowed: list, skipped: [] }
+  const allowedHost = String(account.allowedHost ?? routeHostOf(account.baseURL)).toLowerCase()
+  const allowed = []
+  const skipped = []
+  for (const url of list) {
+    if (allowedHost !== '' && urlHostOf(url) === allowedHost) allowed.push(url)
+    else skipped.push(urlHostOf(url) || 'invalid-url')
+  }
+  return { allowed, skipped }
+}
+
 /** 一个区域的请求：主域失败按回退矩阵换同区备域，不跨区。 */
-async function fetchRegion(urls, query, key, timeoutMs) {
+async function fetchRegion(urls, query, key, timeoutMs, options = {}) {
+  const filtered = filterQuotaUrls(urls, options.account)
+  const allowed = filtered.allowed ?? urls
+  const skipped = filtered.skipped ?? []
+  if (skipped.length > 0 && typeof options.onSkip === 'function') options.onSkip(skipped)
   let lastError
-  for (const [index, url] of urls.entries()) {
+  for (const [index, url] of allowed.entries()) {
     try {
       return await requestJson(withQuery(url, query), { authorization: `Bearer ${key}` }, timeoutMs)
     } catch (error) {
       lastError = error
-      if (index === urls.length - 1 || isFallbackError(error) !== true) throw error
+      if (index === allowed.length - 1 || isFallbackError(error) !== true) throw error
     }
   }
   throw lastError ?? new Error('no-endpoint')
 }
 
 /** sk-api-：查余额而不是套餐；区域探测与订阅一致，命中即 pin。 */
-async function readPaygoBalance(ctx, prefs, source, hits) {
-  const order = regionCandidates(source, prefs, hits).filter((item) => item.region !== null)
+async function readPaygoBalance(ctx, prefs, source, hits, account) {
+  const order = account?.primary === false
+    ? derivedRegionCandidates(source, account, hits).filter((item) => item.region !== null)
+    : regionCandidates(source, prefs, hits).filter((item) => item.region !== null)
   const regionIds = [...new Set(hits.map((item) => item.region).filter(Boolean))]
+  const pinKey = accountPinKey(account, hits[0].name)
   const base = {
-    id: source.id, name: providerLabel(source.id), kind: 'api', mode: 'api',
+    id: account.id, name: accountNameOf(account, source), kind: 'api', mode: 'api',
     ...(regionIds.length > 0 ? { regions: regionIds } : {}),
   }
   let lastError = null
   for (const { region, hit } of order) {
     const cfg = source.quota.regions[region]
+    if (account?.primary === false) {
+      const { allowed, skipped } = filterQuotaUrls([cfg.balanceUrl], account)
+      if (skipped.length > 0) {
+        lastError = { kind: 'business', skippedHost: skipped[0] }
+        continue
+      }
+      if (allowed.length === 0) continue
+    }
     try {
       const body = await requestJson(cfg.balanceUrl, { authorization: `Bearer ${hit.value}` })
       const parsed = source.quota.paygo.parse(body)
       if (parsed.balance.status === 'ok') {
-        REGION_PINS.set(`${source.id}:${hits[0].name}`, region)
+        REGION_PINS.set(pinKey, region)
         return { ...base, currency: cfg.currency, region, windows: [], balance: { ...parsed.balance, currency: cfg.currency } }
       }
       lastError = parsed.balance._error ?? { kind: 'parse' }
@@ -638,28 +766,31 @@ async function readSourceUsage(source, hit) {
   }
 }
 
-async function readDeclarativeSource(ctx, prefs, source, previous) {
-  const hits = await resolveCredentialSet(ctx, source)
+async function readDeclarativeSource(ctx, prefs, source, previous, account = primaryAccount(source)) {
+  const derived = account.primary === false
+  const hits = await resolveCredentialSet(ctx, source, account)
   if (hits.length === 0) return null
   const hit = hits[0]
   const subscription = source.kind === 'subscription'
-  const manual = prefs?.providerRegion?.[source.id]
+  const manual = derived ? undefined : prefs?.providerRegion?.[account.id]
   const manualMiss = manual !== undefined && !hits.some((item) => item.region === manual)
   const regionIds = [...new Set(hits.map((item) => item.region).filter(Boolean))]
   // mode 必须由 kind 派生：声明式订阅源才是订阅；写成常量会把 api 源固化成订阅（cost=0）
   const base = {
-    id: source.id,
-    name: providerLabel(source.id),
+    id: account.id,
+    name: accountNameOf(account, source),
     kind: source.kind,
     mode: subscription ? 'subscription' : 'api',
     currency: source.currency,
+    ...(derived ? { account: account.id, family: account.family } : {}),
     ...(regionIds.length > 0 ? { regions: regionIds } : {}),
     ...(manualMiss ? { manualMiss: true } : {}),
   }
+  if (derived && account.region !== null && account.region !== undefined) base.region = account.region
   // 按量 Key：不查套餐，改查余额（regionCandidates 复用）
-  if (keyKindOf(source, hit.value) === 'paygo') return readPaygoBalance(ctx, prefs, source, hits)
-  const query = await sourceQuery(ctx, source)
-  const order = regionCandidates(source, prefs, hits)
+  if (keyKindOf(source, hit.value) === 'paygo') return readPaygoBalance(ctx, prefs, source, hits, account)
+  const query = derived ? '' : await sourceQuery(ctx, source)
+  const order = derived ? derivedRegionCandidates(source, account, hits) : regionCandidates(source, prefs, hits)
   let body
   let parsedBody = null
   let chosen = null
@@ -667,11 +798,10 @@ async function readDeclarativeSource(ctx, prefs, source, previous) {
   let lastError = null
   try {
     for (const { region: regionId, hit: cred } of order) {
-      const urls = (regionId === null
-        ? [source.quota.url, source.quota.fallbackUrl]
-        : source.quota.regions[regionId].urls).filter((url) => typeof url === 'string')
+      const urls = [regionId === null ? source.quota.url : source.quota.regions[regionId].urls[0],
+        regionId === null ? source.quota.fallbackUrl : undefined].filter((url) => typeof url === 'string')
       try {
-        const candidate = await fetchRegion(urls, query, cred.value, source.quota.probeTimeoutMs)
+        const candidate = await fetchRegion(urls, query, cred.value, source.quota.probeTimeoutMs, { account })
         const parsed = source.quota.parse(candidate)
         if (parsed?.businessError !== undefined) {
           auth = { ...parsed.businessError, region: regionId }
@@ -695,10 +825,10 @@ async function readDeclarativeSource(ctx, prefs, source, previous) {
       }
     }
     if (body === undefined) {
-      if (auth?.kind === 'auth') REGION_PINS.delete(`${source.id}:${hits[0].name}`)
+      if (auth?.kind === 'auth') REGION_PINS.delete(accountPinKey(account, hits[0].name))
       if (subscription && lastError === null && auth !== null) {
         const cfg = source.quota.regions?.[auth.region]
-        const manualHit = prefs?.providerRegion?.[source.id] === auth.region
+        const manualHit = derived ? false : prefs?.providerRegion?.[account.id] === auth.region
         return {
           ...base,
           windows: [],
@@ -709,7 +839,7 @@ async function readDeclarativeSource(ctx, prefs, source, previous) {
       throw lastError ?? Object.assign(new Error('auth'), { status: 401 })
     }
     if (chosen !== null) {
-      REGION_PINS.set(`${source.id}:${hits[0].name}`, chosen)
+      REGION_PINS.set(accountPinKey(account, hits[0].name), chosen)
       base.currency = source.quota.regions[chosen].currency
       base.region = chosen
     }
@@ -732,7 +862,8 @@ async function readDeclarativeSource(ctx, prefs, source, previous) {
   if (parsed?.unlimited === true) return { ...base, windows: [], _quotaError: { kind: 'unlimited' } }
   const windows = normalizeWindows(Array.isArray(parsed) ? parsed : parsed?.windows)
   const balance = Array.isArray(parsed) ? undefined : parsed?.balance
-  const usage = await readSourceUsage(source, hit)
+  // 派生账号只查额度端点，不触发可选的 usage 渠道钩子（KEY 只发往同主机官方端点）。
+  const usage = derived ? { channel: undefined, error: undefined } : await readSourceUsage(source, hit)
   const extra = {
     ...(balance === undefined ? {} : { balance }),
     ...(usage.channel === undefined ? {} : { channel: usage.channel }),
@@ -742,24 +873,34 @@ async function readDeclarativeSource(ctx, prefs, source, previous) {
   return { ...base, windows, ...extra }
 }
 
-async function readSource(ctx, prefs, source, previous) {
+async function readSource(ctx, prefs, source, previous, account = primaryAccount(source)) {
   if (source.legacy !== undefined) {
     const reader = LEGACY_READERS[source.legacy]
-    return reader(ctx, prefs)
+    return reader(ctx, prefs, account)
   }
-  return readDeclarativeSource(ctx, prefs, source, previous)
+  return readDeclarativeSource(ctx, prefs, source, previous, account)
 }
 
 /** 订阅重查专用：Kimi 只查 Coding 配额，不请求 moonshot 余额。 */
-async function readKimiSubscription(ctx, prefs) {
-  const quota = await kimiCodingQuota(ctx, prefs)
+async function readKimiSubscription(ctx, prefs, account = primaryAccount(sourceOf('moonshot'))) {
+  const quota = await kimiCodingQuota(ctx, prefs, account)
   if (quota.state === 'ok') return quota.entry
-  if (quota.state === 'fallback') return { id: 'moonshot', kind: 'api', mode: 'unknown', currency: 'CNY', _quotaError: quota.quotaError ?? null }
+  if (quota.state === 'fallback') {
+    return {
+      id: account.id,
+      ...(isDerived(account) ? { account: account.id, family: account.family } : {}),
+      kind: 'api', mode: 'unknown', currency: 'CNY', _quotaError: quota.quotaError ?? null,
+    }
+  }
   return null
 }
 
 const TTL_OK = 60000
 const TTL_FAIL = 10000
+const subscriptionWindows = (entry) => (Array.isArray(entry?.windows) ? entry.windows : Array.isArray(entry?.plans) ? entry.plans : [])
+const hasSubscriptionEvidence = (entry) => entry?.kind === 'subscription' && subscriptionWindows(entry).length > 0
+const hasDerivedAccountEvidence = (source, entry) => hasSubscriptionEvidence(entry) || (source?.id === 'minimax' && entry?.mode === 'api' && entry?.balance?.status === 'ok')
+const quotaErrorOf = (entry) => entry?._quotaError ?? entry?.quotaError ?? null
 
 /** 限流条目按 Retry-After 延后重试，成功 60s / 失败 10s 的基线不变。 */
 function cacheExpiry(data, now) {
@@ -769,27 +910,40 @@ function cacheExpiry(data, now) {
 }
 
 /** force：忽略源 until（仍复用 in-flight promise；失败沿用旧快照 + _stale 的收尾逻辑不变）。 */
-async function readCachedSource(ctx, prefs, source, cache, force = false) {
+async function readCachedSource(ctx, prefs, source, cache, force = false, account = primaryAccount(source)) {
   const now = Date.now()
-  const cached = cache.get(source.id)
+  const cached = cache.get(account.id)
+  const previous = cached?.data ?? null
+  const previousHasEvidence = hasSubscriptionEvidence(previous)
   if (cached?.promise !== undefined && cached.promise !== null) return cached.promise
   if (force !== true && cached !== undefined && cached.promise === null && now < (cached.until ?? now)) return cached.data
-  const promise = readSource(ctx, prefs, source, cached?.data ?? null)
+  const promise = readSource(ctx, prefs, source, previous, account)
     .then((data) => {
       const at = Date.now()
+      const noDerivedQuota = account.primary === false && source.kind === 'subscription' && !hasDerivedAccountEvidence(source, data)
+      const detail = quotaErrorOf(data)
+      const keepPrevious = noDerivedQuota && previousHasEvidence && detail?.kind !== 'unlimited'
+      const keepRateLimited = account.primary === false && data?._rateLimited === true && previousHasEvidence
+      const stalePrevious = (keepPrevious || keepRateLimited)
+        ? { ...previous, _stale: true, ...(detail === null ? {} : { _quotaError: detail }), fetchedAt: at }
+        : null
       // null 且有旧值时降级沿用旧快照（保留 _stale 标记），TTL 仍按失败档 10s 重试；
       // 无旧值的确定性 :none 维持 data=null，避免掩盖"Key 真被删除"。
-      const stored = data === null && cached?.data != null ? { ...cached.data, _stale: true } : data
-      cache.set(source.id, { at, ok: data !== null && data?._rateLimited !== true, data: stored, promise: null, until: cacheExpiry(data, at) })
-      return data
+      const stored = stalePrevious ?? (noDerivedQuota ? null : data === null && previous !== null ? { ...previous, _stale: true } : data)
+      const failed = data === null || data?._rateLimited === true || noDerivedQuota
+      const until = data?._rateLimited === true ? cacheExpiry(data, at) : failed ? at + TTL_FAIL : cacheExpiry(data, at)
+      cache.set(account.id, { at, ok: !failed, data: stored, promise: null, until })
+      if (account.primary === false && data === null && stored !== null) return stored
+      return stalePrevious ?? (noDerivedQuota ? null : data)
     })
     .catch((error) => {
       const at = Date.now()
-      const stored = cached?.data != null ? { ...cached.data, _stale: true } : null
-      cache.set(source.id, { at, ok: false, data: stored, promise: null, until: at + TTL_FAIL })
+      const stored = previous !== null ? { ...previous, _stale: true, _quotaError: errorDetail(error) } : null
+      cache.set(account.id, { at, ok: false, data: stored, promise: null, until: at + TTL_FAIL })
+      if (account.primary === false && previousHasEvidence) return stored
       throw error
     })
-  cache.set(source.id, { at: cached?.at ?? 0, ok: cached?.ok === true, data: cached?.data ?? null, promise, until: cached?.until ?? null })
+  cache.set(account.id, { at: cached?.at ?? 0, ok: cached?.ok === true, data: cached?.data ?? null, promise, until: cached?.until ?? null })
   return promise
 }
 
@@ -814,6 +968,7 @@ export function toSnapshot(entry) {
     name: entry.name,
     kind: entry.kind === 'subscription' ? 'subscription' : 'api',
     currency: entry.currency,
+    ...(entry.family === undefined ? {} : { family: entry.family }),
     status,
     balance,
     // 渠道侧只读用量与限流标记：仅展示用，不参与计价（REQ-04）
@@ -913,8 +1068,122 @@ function readActiveProviders(ctx) {
   }
 }
 
+/**
+ * 活跃路由候选：同时读 listProviders（活跃）与 settings 路由配置（baseURL）。
+ * 旧宿主缺任一能力时整体跳过派生（主账号行为不变）。
+ */
+function readRouteCandidates(ctx) {
+  const active = readActiveProviders(ctx)
+  if (!active.ok) return { ok: false, reason: active.reason }
+  const profiles = readCustomProfiles(ctx)
+  if (!profiles.ok) return { ok: false, reason: profiles.reason }
+  const activeNames = new Map()
+  for (const item of active.list) {
+    const id = normalizeProvider(item?.id)
+    if (id !== 'unknown') activeNames.set(id, typeof item?.name === 'string' ? item.name : id)
+  }
+  const list = []
+  for (const [rawId, profile] of Object.entries(profiles.providers)) {
+    const id = normalizeProvider(rawId)
+    if (id === 'unknown' || isSupportedProvider(id)) continue
+    if (!activeNames.has(id)) continue
+    if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) continue
+    const baseURL = typeof profile.baseURL === 'string' ? profile.baseURL.trim() : ''
+    if (baseURL === '') continue
+    const credentialRef = typeof profile.apiKeyEnv === 'string' && profile.apiKeyEnv.trim() !== ''
+      ? profile.apiKeyEnv.trim()
+      : deriveKeyRef(id)
+    list.push({ id, baseURL, credentialRef, profile, activeName: activeNames.get(id) ?? id })
+  }
+  list.sort((left, right) => left.id.localeCompare(right.id))
+  return { ok: true, routes: list }
+}
+
+/** 派生账号的 route host：从命中 source.routeHosts 的相同 baseURL 反查（已由 deriveAccountFamily 保证）。 */
+function principalHostFor(baseURL, family) {
+  try {
+    const url = new URL(String(baseURL ?? ''))
+    if (url.protocol !== 'https:') return null
+    const source = PROVIDER_SOURCES.find((item) => item.id === family)
+    const hosts = Array.isArray(source?.routeHosts) ? source.routeHosts : []
+    const hostname = url.hostname.toLowerCase()
+    for (const item of hosts) {
+      if (String(item.host ?? '').toLowerCase() !== hostname) continue
+      if (typeof item.pathIncludes === 'string' && !url.pathname.includes(item.pathIncludes)) continue
+      return hostname
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function makeById(accounts) {
+  const map = Object.create(null)
+  for (const account of accounts) map[account.id] = account
+  return map
+}
+
+function frozenCopy(account) {
+  return Object.freeze({ ...account })
+}
+
+/**
+ * 本轮不可变 AccountRegistry：主账号（每 family 一条）+ 由 routeHosts 派生的额外账号。
+ * 纯读取宿主配置，不发请求、不读凭据值；返回深度冻结对象，不暴露可变内部结构。
+ * 返回值形状：{ accounts, byId, derivedIds, skips, ok?, reason? }。
+ */
+export async function discoverAccounts(ctx, prefs) {
+  const primaries = PROVIDER_SOURCES.map((source) => frozenCopy({ id: source.id, family: source.id, primary: true }))
+  const skips = []
+  const derived = []
+  const candidates = readRouteCandidates(ctx)
+  if (!candidates.ok) {
+    // 旧宿主 / 缺服务：派生整体跳过，仍返回主账号 registry。
+    return Object.freeze({
+      accounts: Object.freeze(primaries),
+      byId: Object.freeze(makeById(primaries)),
+      derivedIds: Object.freeze([]),
+      skips: Object.freeze(skips),
+      ok: false,
+      reason: candidates.reason,
+    })
+  }
+  for (const route of candidates.routes) {
+    const hit = deriveAccountFamily(route.baseURL)
+    if (hit === null) continue
+    const source = PROVIDER_SOURCES.find((item) => item.id === hit.family)
+    if (source === undefined || source.kind !== 'subscription') continue
+    const allowedHost = principalHostFor(route.baseURL, hit.family)
+    if (allowedHost === null) continue
+    derived.push({
+      id: route.id,
+      family: hit.family,
+      primary: false,
+      region: hit.region,
+      credentialRef: route.credentialRef,
+      allowedHost,
+      baseURL: route.baseURL,
+      name: route.activeName,
+    })
+  }
+  derived.sort((left, right) => left.id.localeCompare(right.id))
+  const capped = derived.slice(0, CUSTOM_MAX).map(frozenCopy)
+  for (const extra of derived.slice(CUSTOM_MAX)) skips.push(Object.freeze({ id: extra.id, reason: 'over-limit' }))
+  const all = [...primaries, ...capped]
+  const derivedIds = derived.slice(0, CUSTOM_MAX).map((item) => item.id)
+  return Object.freeze({
+    accounts: Object.freeze(all),
+    byId: Object.freeze(makeById(all)),
+    derivedIds: Object.freeze(derivedIds),
+    skips: Object.freeze(skips),
+    ok: true,
+  })
+}
+
 /** 只发现 DSH llm-pi-ai 中“活跃 + 自定义 + 有 baseURL”的路由；官方路由跳过。 */
-export function discoverCustomRoutes(ctx) {
+export function discoverCustomRoutes(ctx, registry) {
+  const derivedIds = new Set(Array.isArray(registry?.derivedIds) ? registry.derivedIds : [])
   const profiles = readCustomProfiles(ctx)
   if (!profiles.ok) return { routes: [], skip: profiles.reason, total: 0 }
   const active = readActiveProviders(ctx)
@@ -930,6 +1199,8 @@ export function discoverCustomRoutes(ctx) {
   for (const [rawId, profile] of Object.entries(profiles.providers)) {
     const id = normalizeProvider(rawId)
     if (id === 'unknown' || isSupportedProvider(id)) continue
+    // 已派生的账号不回退到 Sub2API 余额探测（即使配额查询失败）。
+    if (derivedIds.has(id)) continue
     if (!activeNames.has(id)) continue
     if (profile === null || typeof profile !== 'object' || Array.isArray(profile)) continue
     const baseURL = typeof profile.baseURL === 'string' ? profile.baseURL.trim() : ''
@@ -1044,7 +1315,7 @@ function storeCustomResult(cache, key, route, result, previous, signature) {
  * @returns {{ entries: object[], probes: object[], skip: string | null, total: number }}
  */
 export async function readCustomBalances(ctx, cache, options = {}) {
-  const discovered = discoverCustomRoutes(ctx)
+  const discovered = discoverCustomRoutes(ctx, options?.registry)
   const activeIds = new Set(discovered.routes.map((route) => route.id))
   pruneCustomCache(cache, activeIds)
   if (discovered.skip !== null) return { entries: [], probes: [], skip: discovered.skip, total: 0 }
@@ -1086,39 +1357,55 @@ export async function readCustomBalances(ctx, cache, options = {}) {
  */
 export async function readProviders(ctx, prefs, cache = new Map(), options = {}) {
   const force = options?.force === true
+  const registry = options?.registry ?? await discoverAccounts(ctx, prefs)
+  const accounts = Array.isArray(registry?.accounts) ? registry.accounts : PROVIDER_SOURCES.map((source) => primaryAccount(source))
   const timings = []
-  const results = await Promise.allSettled(PROVIDER_SOURCES.map(async (source) => {
+  const results = await Promise.allSettled(accounts.map(async (account) => {
     const startedAt = Date.now()
     try {
-      return await readCachedSource(ctx, prefs, source, cache, force)
+      const source = sourceOf(account.family)
+      if (source === undefined) return null
+      return await readCachedSource(ctx, prefs, source, cache, force, account)
     } finally {
-      timings.push({ id: source.id, ms: Date.now() - startedAt })
+      timings.push({ id: account.id, ms: Date.now() - startedAt })
     }
   }))
   const out = []
   const misses = []
   const failures = []
   results.forEach((result, index) => {
-    const id = PROVIDER_SOURCES[index].id
+    const account = accounts[index]
+    const id = account.id
     if (result.status !== 'fulfilled') {
       misses.push(`${id}:error`)
-      failures.push({ id, error: errorDetail(result.reason) })
+      failures.push({ id, error: errorDetail(result.reason), ...(account.primary === false ? { account: id } : {}) })
       return
     }
     if (result.value === null) {
       // 声明式源返回 null 即凭据未命中；并入 failures 以便 detect.fail 归因（不改变 :none 契约）
-      const refs = PROVIDER_SOURCES[index].credential?.refs ?? []
+      const source = sourceOf(account.family)
+      const refs = account.primary === false
+        ? (account.credentialRef ? [account.credentialRef] : [])
+        : (source?.credential?.refs ?? [])
       misses.push(`${id}:none`)
-      if (refs.length > 0) failures.push({ id, error: { kind: 'missing-credential', refs } })
+      if (refs.length > 0) failures.push({ id, error: { kind: 'missing-credential', refs }, ...(account.primary === false ? { account: id } : {}) })
       return
     }
     if (visibleEntry(result.value, prefs) !== true) { misses.push(`${id}:hidden`); return }
     const value = result.value
-    value.currency = value.currency ?? providerCurrency(normalizeProvider(value.id))
-    out.push(toSnapshot(value))
+    const source = sourceOf(account.family)
+    if (account.primary === false && source?.kind === 'subscription' && !hasDerivedAccountEvidence(source, value)) {
+      misses.push(`${id}:no-quota`)
+      const detail = quotaErrorOf(value)
+      if (detail !== null) failures.push({ id, error: detail, account: id })
+      return
+    }
+    const family = account.family
+    value.currency = value.currency ?? providerCurrency(family)
+    out.push(toSnapshot({ ...value, ...(account.primary === false ? { family } : {}) }))
   })
   const customStartedAt = Date.now()
-  const custom = await readCustomBalances(ctx, cache, { force })
+  const custom = await readCustomBalances(ctx, cache, { force, registry })
   timings.push({ id: 'custom-balances', ms: Date.now() - customStartedAt })
   for (const entry of custom.entries) {
     if (visibleEntry(entry, prefs) !== true) continue
@@ -1135,27 +1422,44 @@ export async function readProviders(ctx, prefs, cache = new Map(), options = {})
 }
 
 /**
- * P3「重新检测」专用：只重查订阅 provider 的配额，绕过缓存。
- * 仅返回 subscription 条目；无 Key 的 provider 不返回（由调用方从缓存移除）。
+ * P3「重新检测」专用：只重查订阅账号的配额，绕过缓存。
+ * 按同一 registry 遍历主账号与派生账号；仅返回 subscription 条目（旧 GLM/Kimi 保持回落行为）。
+ * 第三参 registry 可选，未提供时内部发现一次。
  */
-export async function readSubscriptions(ctx, prefs) {
-  const sources = PROVIDER_SOURCES.filter((source) => source.kind === 'subscription')
-  const results = await Promise.allSettled(sources.map((source) => (
-    source.legacy === 'kimi' ? readKimiSubscription(ctx, prefs) : readSource(ctx, prefs, source)
+export async function readSubscriptions(ctx, prefs, registry) {
+  const resolved = registry ?? await discoverAccounts(ctx, prefs)
+  const accounts = (Array.isArray(resolved?.accounts) ? resolved.accounts : [])
+    .filter((account) => sourceOf(account.family)?.kind === 'subscription')
+    .map((account) => ({ account, source: sourceOf(account.family) }))
+  const results = await Promise.allSettled(accounts.map(({ account, source }) => (
+    source.legacy === 'kimi' ? readKimiSubscription(ctx, prefs, account) : readSource(ctx, prefs, source, null, account)
   )))
   const out = []
   const failures = []
   results.forEach((result, index) => {
+    const { account, source } = accounts[index]
     if (result.status !== 'fulfilled') {
-      failures.push({ id: sources[index].id, error: errorDetail(result.reason) })
+      failures.push({ id: account.id, error: errorDetail(result.reason), ...(account.primary === false ? { account: account.id } : {}) })
       return
     }
-    if (result.value === null) return
+    if (result.value === null) {
+      if (account.primary === false) {
+        const refs = account.credentialRef ? [account.credentialRef] : []
+        failures.push({ id: account.id, error: { kind: 'missing-credential', refs }, account: account.id })
+      }
+      return
+    }
+    if (account.primary === false && (result.value.kind !== 'subscription' || subscriptionWindows(result.value).length === 0)) {
+      const detail = quotaErrorOf(result.value)
+      if (detail !== null) failures.push({ id: account.id, error: detail, account: account.id })
+      return
+    }
     // 旧源（GLM / Kimi）配额失败时可能回落 API 条目，保留旧行为；新源只保留订阅条目。
-    const legacy = sources[index].legacy !== undefined
+    const legacy = source.legacy !== undefined
     if (result.value.kind !== 'subscription' && legacy !== true) return
     if (visibleEntry(result.value, prefs) !== true) return
-    out.push(toSnapshot(result.value))
+    const value = result.value
+    out.push(toSnapshot({ ...value, ...(account.primary === false ? { family: account.family } : {}) }))
   })
   out.failures = failures
   return out
@@ -1163,14 +1467,18 @@ export async function readSubscriptions(ctx, prefs) {
 
 /** #46/#47：按 §2.5 adapter.* 事件表记侦测结果与错误原因——只记状态/计数/错误分类，不记 Key/响应体（脱敏约束）。 */
 export function logAdapterEvents(log, providers) {
-  const info = (module, event, meta) => log.info(module, event, meta)
   // 错误详情合并进 meta：kind=http 时带 status，便于报障还原原因
   const errorMeta = (detail) => (detail === null || detail === undefined
     ? {}
     : detail.kind === 'http'
       ? { errorKind: detail.kind, httpStatus: detail.status, ...(detail.retryAfter === undefined ? {} : { retryAfter: detail.retryAfter }) }
       : { errorKind: detail.kind, ...(detail.bodyCode === undefined ? {} : { bodyCode: detail.bodyCode }) })
-  for (const item of providers) {
+  for (const raw of providers) {
+    // 派生账号按 family 分派模块，事件 meta 追加 account（主账号省略）。
+    const familyId = raw.family ?? raw.id
+    const accountMeta = raw.family === undefined || raw.family === raw.id ? {} : { account: raw.id }
+    const item = accountMeta.account === undefined ? raw : { ...raw, id: familyId }
+    const info = (module, event, meta) => log.info(module, event, { ...accountMeta, ...meta })
     if (item.id === 'deepseek-official') {
       if (item.balance?.status === 'ok') info('adapter.deepseek', 'balance.ok', { amount: item.balance.amount })
       else if (item.balance?.status === 'unconfigured') info('adapter.deepseek', 'balance.auth', errorMeta(item.error))

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { logAdapterEvents, logAdapterFailures, missSignature, parseGlmQuota, parseKimiQuota, parseOpenRouterCredits, parseOpenRouterKey, readProviders, readSubscriptions, resetRegionPins, toSnapshot } from '../../src/adapters.js'
+import { discoverAccounts, logAdapterEvents, logAdapterFailures, missSignature, parseGlmQuota, parseKimiQuota, parseOpenRouterCredits, parseOpenRouterKey, readCustomBalances, readProviders, readSubscriptions, resetRegionPins, toSnapshot } from '../../src/adapters.js'
 import { parseCommandCodeCredits, parseOpenCodeUsage } from '../../src/quota-sources.js'
 import { emptyState, stampProviderKinds } from '../../src/core.js'
 
@@ -750,7 +750,7 @@ test('MiniMax：网络失败不跨区（不把断网伪装成 Key 无效）', as
   try {
     const providers = await readProviders(ctxWith({ MINIMAX_CN_API_KEY: 'sk-cp-test' }), {})
     const minimax = providers.find((item) => item.id === 'minimax')
-    assert.equal(cnCalls, 2) // 主域 + 同区备域
+    assert.equal(cnCalls, 1) // 公开 endpoint 主备同一 URL，一次请求即失败
     assert.equal(globalCalls, 0)
     assert.deepEqual(minimax.windows, [])
     assert.equal(minimax.quotaError.kind, 'network')
@@ -1239,6 +1239,405 @@ test('force：自定义 provider 余额绕过 60s TTL，仍保留旧快照与 si
     const again = await readProviders(ctx, {}, cache)
     assert.equal(calls, 3)
     assert.equal(again.find((item) => item.id === 'acme-gateway').stale, true)
+  } finally {
+    restore()
+  }
+})
+undefined
+// —— 多账号派生：账号级凭据 / 缓存 / 区域 / 失败隔离 ——
+
+function routeCtx({ routes = {}, keys = {} } = {}) {
+  const providers = {}
+  const activeList = []
+  for (const [id, profile] of Object.entries(routes)) {
+    providers[id] = {
+      baseURL: profile.baseURL,
+      apiKeyEnv: profile.apiKeyEnv ?? `${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`,
+      ...(profile.displayName ? { displayName: profile.displayName } : {}),
+    }
+    activeList.push({ id, name: profile.activeName ?? id })
+  }
+  return {
+    get(name) {
+      if (name === 'credentials') {
+        return { resolve: async (keyName) => (keys[keyName] !== undefined ? { value: keys[keyName] } : undefined) }
+      }
+      if (name === 'settings') return { describe: () => [{ ns: 'llm-pi-ai', value: { providers } }] }
+      if (name === 'llm') return { listProviders: () => activeList }
+      return undefined
+    },
+  }
+}
+
+const OPENCODE_ROUTE = { baseURL: 'https://opencode.ai/zen/go/v1', apiKeyEnv: 'OPENCODE_API_KEY_GO2', displayName: 'OpenCode Go 2' }
+
+test('discoverAccounts：主账号 + routeHosts 命中的派生账号，冻结且不重复', async () => {
+  const { discoverAccounts } = await import('../../src/adapters.js')
+  const ctx = routeCtx({ routes: { 'opencode-go2': OPENCODE_ROUTE } })
+  const registry = await discoverAccounts(ctx, {})
+  assert.equal(Object.isFrozen(registry), true)
+  assert.equal(Object.isFrozen(registry.accounts), true)
+  assert.equal(Object.isFrozen(registry.byId), true)
+  assert.equal(Object.isFrozen(registry.derivedIds), true)
+  assert.equal(Object.isFrozen(registry.skips), true)
+  assert.equal(registry.accounts.length, 10)
+  assert.equal(registry.accounts[0].primary, true)
+  assert.equal(registry.accounts[0].id, 'deepseek-official')
+  const derived = registry.byId['opencode-go2']
+  assert.deepEqual({ id: derived.id, family: derived.family, primary: derived.primary, credentialRef: derived.credentialRef }, { id: 'opencode-go2', family: 'opencode-go', primary: false, credentialRef: 'OPENCODE_API_KEY_GO2' })
+  assert.equal(derived.allowedHost, 'opencode.ai')
+  assert.deepEqual(registry.derivedIds, ['opencode-go2'])
+  assert.throws(() => { registry.byId['opencode-go2'].id = 'x' }, TypeError)
+  assert.throws(() => { registry.derivedIds.push('x') }, TypeError)
+})
+
+test('discoverAccounts：旧宿主缺少 llm / settings 时派生整体跳过，主账号照旧', async () => {
+  const { discoverAccounts } = await import('../../src/adapters.js')
+  for (const ctx of [ctxWith({}), routeCtx({ routes: {} })]) {
+    const registry = await discoverAccounts(ctx, {})
+    assert.equal(registry.accounts.length, 9)
+    assert.deepEqual(registry.derivedIds, [])
+  }
+  const noSettings = { get: (name) => (name === 'llm' ? { listProviders: () => [{ id: 'opencode-go2', name: 'x' }] } : undefined) }
+  const reg = await discoverAccounts(noSettings, {})
+  assert.equal(reg.ok, false)
+  assert.equal(reg.reason, 'no-settings')
+  assert.deepEqual(reg.derivedIds, [])
+})
+
+test('discoverAccounts：opencode.ai 非 /go/ 路径与清单外主机不派生；host 别名不派生', async () => {
+  const { discoverAccounts } = await import('../../src/adapters.js')
+  const ctx = routeCtx({ routes: {
+    'opencode-zen': { baseURL: 'https://opencode.ai/zen/v1', apiKeyEnv: 'ZEN_API_KEY' },
+    'foreign-route': { baseURL: 'https://api.openai.com/v1', apiKeyEnv: 'OPENAI_API_KEY' },
+    'bigmodel-alias': { baseURL: 'https://bigmodel.cn/api/coding/paas/v4', apiKeyEnv: 'BIGMODEL_API_KEY' },
+    'moonshot-route': { baseURL: 'https://api.moonshot.cn/v1', apiKeyEnv: 'MOONSHOT_API_KEY' },
+  } })
+  const registry = await discoverAccounts(ctx, {})
+  assert.deepEqual(registry.derivedIds, [])
+})
+
+test('discoverAccounts：超过 CUSTOM_MAX 按 id 升序截断并记 skips', async () => {
+  const { discoverAccounts } = await import('../../src/adapters.js')
+  const routes = {}
+  for (let i = 1; i <= 7; i += 1) routes[`opencode-go-extra${i}`] = { baseURL: 'https://opencode.ai/zen/go/v1', apiKeyEnv: `OPENCODE_GO_EXTRA${i}_API_KEY` }
+  const registry = await discoverAccounts(routeCtx({ routes }), {})
+  assert.deepEqual(registry.derivedIds, ['opencode-go-extra1', 'opencode-go-extra2', 'opencode-go-extra3', 'opencode-go-extra4', 'opencode-go-extra5'])
+  assert.deepEqual(registry.skips.map((item) => [item.id, item.reason]), [['opencode-go-extra6', 'over-limit'], ['opencode-go-extra7', 'over-limit']])
+})
+
+test('readProviders：OpenCode 主账号与派生账号各用各的 Key / 端点，窗口互不串', async () => {
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.authorization })
+    const auth = init?.headers?.authorization
+    if (auth === 'Bearer sk-main') return { ok: true, status: 200, json: async () => ({ usage: { rolling: { percent: 10 }, weekly: { percent: 20 } } }) }
+    if (auth === 'Bearer sk-go2') return { ok: true, status: 200, json: async () => ({ usage: { rolling: { percent: 55 }, weekly: { percent: 66 } } }) }
+    throw new Error(`unexpected auth ${auth} for ${url}`)
+  })
+  try {
+    const ctx = routeCtx({
+      routes: { 'opencode-go2': OPENCODE_ROUTE },
+      keys: { OPENCODE_API_KEY: 'sk-main', OPENCODE_API_KEY_GO2: 'sk-go2' },
+    })
+    const cache = new Map()
+    const providers = await readProviders(ctx, {}, cache)
+    const main = providers.find((item) => item.id === 'opencode-go')
+    const second = providers.find((item) => item.id === 'opencode-go2')
+    assert.equal(main.windows[0].usedPercent, 10)
+    assert.equal(second.windows[0].usedPercent, 55)
+    assert.equal(second.family, 'opencode-go')
+    assert.equal(second.kind, 'subscription')
+    assert.equal(second.currency, 'USD')
+    assert.ok(cache.has('opencode-go'))
+    assert.ok(cache.has('opencode-go2'))
+    assert.equal(calls.every((item) => item.url === 'https://opencode.ai/zen/go/v1/usage'), true)
+    const count = calls.length
+    await readProviders(ctx, {}, cache)
+    assert.equal(calls.length, count)
+  } finally {
+    restore()
+  }
+})
+
+test('readProviders：派生账号缺自己的 Key 时不回退 family Key，也不请求端点', async () => {
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.authorization })
+    return { ok: true, status: 200, json: async () => ({ usage: { rolling: { percent: 10 } } }) }
+  })
+  try {
+    const ctx = routeCtx({ routes: { 'opencode-go2': OPENCODE_ROUTE }, keys: { OPENCODE_API_KEY: 'sk-main' } })
+    const providers = await readProviders(ctx, {}, new Map())
+    assert.equal(providers.find((item) => item.id === 'opencode-go2'), undefined)
+    assert.equal(calls.some((item) => item.auth === 'Bearer sk-main'), true, '只有主账号使用了 family Key')
+    const main = providers.find((item) => item.id === 'opencode-go')
+    assert.equal(main.windows[0].usedPercent, 10)
+    const failure = providers.failures.find((item) => item.id === 'opencode-go2')
+    assert.deepEqual(failure.error, { kind: 'missing-credential', refs: ['OPENCODE_API_KEY_GO2'] })
+  } finally {
+    restore()
+  }
+})
+
+test('readProviders：派生账号配额失败不回落 /v1/usage 自定义余额，也不产生新订阅快照', async () => {
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    const u = String(url)
+    calls.push({ url: u, auth: init?.headers?.authorization })
+    if (init?.headers?.authorization === 'Bearer sk-main') return { ok: true, status: 200, json: async () => ({ usage: { rolling: { percent: 10 } } }) }
+    return { ok: false, status: 404, json: async () => null }
+  })
+  try {
+    const ctx = routeCtx({
+      routes: { 'opencode-go2': OPENCODE_ROUTE },
+      keys: { OPENCODE_API_KEY: 'sk-main', OPENCODE_API_KEY_GO2: 'sk-go2' },
+    })
+    const cache = new Map()
+    const providers = await readProviders(ctx, {}, cache)
+    // 派生账号只请求同主机官方端点；回退到 /api/v1/usage 也算同主机官方端点，不触达自定义余额
+    assert.equal(providers.find((item) => item.id === 'opencode-go2'), undefined, '404 without old quota evidence must not publish a subscription snapshot')
+    assert.equal(calls.every((item) => item.url === 'https://opencode.ai/zen/go/v1/usage' || item.url === 'https://opencode.ai/api/v1/usage'), true)
+    assert.equal(providers.find((item) => item.id === 'opencode-go2' && item.kind === 'api'), undefined, '派生账号不得产生 Sub2API 余额卡')
+    assert.equal(providers.customProbes.some((item) => item.provider === 'opencode-go2'), false, 'derived route is excluded from Sub2API balance probes')
+    const subs = await readSubscriptions(ctx, {}, await discoverAccounts(ctx, {}))
+    assert.equal(subs.find((item) => item.id === 'opencode-go2'), undefined)
+    assert.equal(subs.failures.some((item) => item.id === 'opencode-go2' && item.error.status === 404), true)
+  } finally {
+    restore()
+  }
+})
+
+test('readProviders：两账号同一 family 一成一败互不影响（缓存与失败隔离）', async () => {
+  let mainCalls = 0
+  let secondCalls = 0
+  const restore = mockFetch(async (url, init) => {
+    const auth = init?.headers?.authorization
+    if (auth === 'Bearer sk-main') { mainCalls += 1; return { ok: true, status: 200, json: async () => ({ usage: { rolling: { percent: 10 } } }) } }
+    if (auth === 'Bearer sk-go2') { secondCalls += 1; return { ok: false, status: 503, json: async () => null } }
+    throw new Error('unexpected')
+  })
+  try {
+    const ctx = routeCtx({ routes: { 'opencode-go2': OPENCODE_ROUTE }, keys: { OPENCODE_API_KEY: 'sk-main', OPENCODE_API_KEY_GO2: 'sk-go2' } })
+    const cache = new Map()
+    const first = await readProviders(ctx, {}, cache)
+    assert.equal(first.find((item) => item.id === 'opencode-go').windows.length, 1)
+    assert.equal(first.find((item) => item.id === 'opencode-go2'), undefined)
+    assert.ok(secondCalls > 0, 'derived account quota request is attempted')
+    assert.equal(first.failures.some((item) => item.id === 'opencode-go2'), true)
+    const mainAfterFirst = mainCalls
+    const secondAfterFirst = secondCalls
+    await readProviders(ctx, {}, cache)
+    assert.equal(mainCalls, mainAfterFirst, '第二轮命中成功缓存')
+    assert.equal(secondCalls, secondAfterFirst, 'derived quota failure uses the 10s failure cache')
+    assert.equal(cache.get('opencode-go').ok, true)
+    assert.equal(cache.get('opencode-go2').ok, false)
+  } finally {
+    restore()
+  }
+})
+
+test('readProviders：派生账号失败时保留同进程旧窗口并标 stale', async () => {
+  let failSecond = false
+  const restore = mockFetch(async (url, init) => {
+    const auth = init?.headers?.authorization
+    if (auth === 'Bearer sk-main') return { ok: true, status: 200, json: async () => ({ usage: { rolling: { percent: 10 } } }) }
+    if (auth === 'Bearer sk-go2' && failSecond) return { ok: false, status: 503, json: async () => null }
+    if (auth === 'Bearer sk-go2') return { ok: true, status: 200, json: async () => ({ usage: { rolling: { percent: 55 } } }) }
+    throw new Error('unexpected')
+  })
+  try {
+    const ctx = routeCtx({ routes: { 'opencode-go2': OPENCODE_ROUTE }, keys: { OPENCODE_API_KEY: 'sk-main', OPENCODE_API_KEY_GO2: 'sk-go2' } })
+    const cache = new Map()
+    const first = await readProviders(ctx, {}, cache)
+    assert.equal(first.find((item) => item.id === 'opencode-go2').windows[0].usedPercent, 55)
+    failSecond = true
+    const refreshed = await readProviders(ctx, {}, cache, { force: true })
+    const stale = refreshed.find((item) => item.id === 'opencode-go2')
+    assert.equal(stale.stale, true)
+    assert.equal(stale.windows[0].usedPercent, 55)
+    assert.equal(stale.quotaError.status, 503)
+    assert.equal(cache.get('opencode-go2').ok, false)
+  } finally {
+    restore()
+  }
+})
+
+test('readSubscriptions：按 registry 覆盖主账号与派生账号并返回账号 id 列表', async () => {
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.authorization })
+    const auth = init?.headers?.authorization
+    if (String(url).includes('opencode.ai')) return { ok: true, status: 200, json: async () => ({ usage: { rolling: { percent: auth === 'Bearer sk-go2' ? 55 : 10 } } }) }
+    if (String(url).includes('open.bigmodel.cn')) return { ok: true, status: 200, json: async () => ({ code: 200, success: true, data: { limits: [{ type: 'TOKENS_LIMIT', unit: 3, percentage: 42 }] } }) }
+    return { ok: false, status: 500, json: async () => null }
+  })
+  try {
+    const ctx = routeCtx({
+      routes: {
+        'opencode-go2': OPENCODE_ROUTE,
+        'glm2': { baseURL: 'https://open.bigmodel.cn/api/coding/paas/v4', apiKeyEnv: 'ZAI_CODING_API_KEY_2' },
+      },
+      keys: { OPENCODE_API_KEY: 'sk-main', OPENCODE_API_KEY_GO2: 'sk-go2', ZAI_CODING_API_KEY_2: 'sk-glm2', ZHIPU_API_KEY: 'sk-zhipu' },
+    })
+    const registry = await discoverAccounts(ctx, {})
+    const subs = await readSubscriptions(ctx, {}, registry)
+    assert.deepEqual(subs.map((item) => item.id), ['zhipu', 'opencode-go', 'glm2', 'opencode-go2'])
+    assert.equal(subs.find((item) => item.id === 'opencode-go2').windows[0].usedPercent, 55)
+    assert.equal(subs.find((item) => item.id === 'glm2').family, 'zhipu')
+    assert.equal(subs.find((item) => item.id === 'glm2').windows[0].usedPercent, 42)
+    assert.equal(calls.find((item) => item.auth === 'sk-glm2').url.includes('open.bigmodel.cn'), true)
+  } finally {
+    restore()
+  }
+})
+
+test('派生 GLM 账号：只查 routeHost 同主机的 quota，不 fallback 到 bigmodel.cn', async () => {
+  resetRegionPins()
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.authorization })
+    if (String(url).startsWith('https://bigmodel.cn/')) throw new Error('cross-host request must not happen')
+    return { ok: true, status: 200, json: async () => ({ code: 200, success: true, data: { limits: [{ type: 'TOKENS_LIMIT', unit: 3, percentage: 42 }] } }) }
+  })
+  try {
+    const ctx = routeCtx({
+      routes: { glm2: { baseURL: 'https://open.bigmodel.cn/api/coding/paas/v4', apiKeyEnv: 'ZAI_CODING_CN_API_KEY' } },
+      keys: { ZAI_CODING_CN_API_KEY: 'sk-glm2' },
+    })
+    const providers = await readProviders(ctx, {}, new Map())
+    const der = providers.find((item) => item.id === 'glm2')
+    assert.ok(der, `valid GLM quota response should produce a derived snapshot; calls=${JSON.stringify(calls)} failures=${JSON.stringify(providers.failures)}`)
+    assert.equal(calls.some((item) => item.url.startsWith('https://bigmodel.cn')), false)
+    assert.equal(calls.filter((item) => item.auth === 'Bearer sk-glm2').every((item) => item.url === 'https://open.bigmodel.cn/api/monitor/usage/quota/limit'), true)
+  } finally {
+    restore()
+    resetRegionPins()
+  }
+})
+
+test('派生 GLM global 账号：区域固定 global，USD，只打 api.z.ai', async () => {
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.authorization })
+    return { ok: true, status: 200, json: async () => ({ code: 200, success: true, data: { limits: [{ type: 'TOKENS_LIMIT', unit: 3, percentage: 42 }] } }) }
+  })
+  try {
+    const ctx = routeCtx({
+      routes: { 'glm-global-2': { baseURL: 'https://api.z.ai/api/coding/paas/v4', apiKeyEnv: 'GLM_GLOBAL_KEY_2' } },
+      keys: { GLM_GLOBAL_KEY_2: 'sk-z-global' },
+    })
+    const providers = await readProviders(ctx, {}, new Map())
+    const der = providers.find((item) => item.id === 'glm-global-2')
+    assert.equal(der.currency, 'USD')
+    assert.equal(der.region, 'global')
+    assert.equal(calls.every((item) => item.url === 'https://api.z.ai/api/monitor/usage/quota/limit'), true)
+  } finally {
+    restore()
+  }
+})
+
+test('派生 Kimi 账号：跳过 MOONSHOT_API_KEY 余额回退，只查 api.kimi.* Coding 配额', async () => {
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.authorization })
+    if (String(url).includes('/coding/v1/usages')) return { ok: true, status: 200, json: async () => ({ data: { usages: { limit_5h: { used_ratio: 30 } } } }) }
+    return { ok: true, status: 200, json: async () => ({ data: { available_balance: 9.5 } }) }
+  })
+  try {
+    const ctx = routeCtx({
+      routes: { kimi2: { baseURL: 'https://api.kimi.com/coding/v1', apiKeyEnv: 'KIMI_CODING_KEY_2' } },
+      keys: { KIMI_CODING_KEY_2: 'sk-kimi2', MOONSHOT_API_KEY: 'sk-moonshot' },
+    })
+    const providers = await readProviders(ctx, {}, new Map())
+    const der = providers.find((item) => item.id === 'kimi2')
+    assert.equal(der.kind, 'subscription')
+    assert.equal(der.region, 'cn')
+    assert.equal(der.currency, 'CNY')
+    assert.equal(der.windows[0].usedPercent, 30)
+    // 主账号 moonshot 仍走 Moonshot 余额回退；派生账号 kimi2 只用自身 Key 查 Coding 配额。
+    const kimi2Calls = calls.filter((item) => item.auth === 'Bearer sk-kimi2')
+    assert.equal(kimi2Calls.length, 1)
+    assert.equal(kimi2Calls.every((item) => item.url === 'https://api.kimi.com/coding/v1/usages'), true)
+    assert.equal(kimi2Calls.some((item) => item.url.includes('api.moonshot')), false)
+  } finally {
+    restore()
+  }
+})
+
+test('派生 MiniMax 账号：单区化只查 routeHost 同主机（不跨区）', async () => {
+  resetRegionPins()
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.authorization })
+    if (String(url).includes('api.minimax.io')) return { ok: true, status: 200, json: async () => ({
+      base_resp: { status_code: 0 },
+      model_remains: [{ model_name: 'general', end_time: 1796400000, current_interval_status: 1, current_interval_used_percent: 30, current_weekly_status: 1, current_weekly_used_percent: 12 }],
+    }) }
+    return { ok: false, status: 404, json: async () => null }
+  })
+  try {
+    const ctx = routeCtx({
+      routes: { minimax2: { baseURL: 'https://api.minimax.io/v1', apiKeyEnv: 'MINIMAX_GLOBAL_KEY_2' } },
+      keys: { MINIMAX_GLOBAL_KEY_2: 'sk-cp-mm2' },
+    })
+    const providers = await readProviders(ctx, {}, new Map())
+    const der = providers.find((item) => item.id === 'minimax2')
+    assert.equal(der.region, 'global')
+    assert.equal(der.currency, 'USD')
+    assert.deepEqual(der.windows.map((item) => [item.key, item.usedPercent]), [['5h', 30], ['week', 12]])
+    assert.deepEqual(calls.map((item) => item.url), ['https://api.minimax.io/backend/account/token_plan/remains_percent'])
+  } finally {
+    restore()
+    resetRegionPins()
+  }
+})
+
+test('派生 Command Code 账号：只用自身 Key 且只打 api.commandcode.ai', async () => {
+  const calls = []
+  const restore = mockFetch(async (url, init) => {
+    calls.push({ url: String(url), auth: init?.headers?.authorization })
+    return { ok: true, status: 200, json: async () => ({ data: { credits: 5, windowLimits: { fiveHour: { used: 1, cap: 4 } } } }) }
+  })
+  try {
+    const ctx = routeCtx({
+      routes: { cc2: { baseURL: 'https://api.commandcode.ai/provider/v1', apiKeyEnv: 'COMMAND_CODE_KEY_2' } },
+      keys: { COMMAND_CODE_KEY_2: 'sk-cc2' },
+    })
+    const providers = await readProviders(ctx, {}, new Map())
+    const der = providers.find((item) => item.id === 'cc2')
+    assert.equal(der.kind, 'subscription')
+    assert.equal(der.family, 'command-code')
+    assert.equal(der.windows[0].usedPercent, 25)
+    assert.equal(calls.every((item) => item.auth === 'Bearer sk-cc2'), true)
+    assert.equal(calls.some((item) => item.url.startsWith('https://api.commandcode.ai')), true)
+  } finally {
+    restore()
+  }
+})
+
+test('discoverCustomRoutes / readCustomBalances：派生账号从自定义余额通道排除并清掉旧 custom 缓存', async () => {
+  const { discoverCustomRoutes } = await import('../../src/adapters.js')
+  const ctx = routeCtx({
+    routes: { 'opencode-go2': OPENCODE_ROUTE, 'acme-gateway': { baseURL: 'https://relay.example.com/v1', apiKeyEnv: 'ACME_API_KEY', displayName: 'Acme' } },
+    keys: { OPENCODE_API_KEY: 'sk-main', OPENCODE_API_KEY_GO2: 'sk-go2', ACME_API_KEY: 'sk-acme' },
+  })
+  const registry = await discoverAccounts(ctx, {})
+  const discovered = discoverCustomRoutes(ctx, registry)
+  assert.deepEqual(discovered.routes.map((route) => route.id), ['acme-gateway'])
+  const cache = new Map()
+  cache.set('custom:opencode-go2', { at: 1, data: { id: 'opencode-go2' }, until: 0, signature: 'x' })
+  const calls = []
+  const restore = mockFetch(async (url) => {
+    calls.push(String(url))
+    return customResponse({ mode: 'unrestricted', balance: 7.25 })
+  })
+  try {
+    const custom = await readCustomBalances(ctx, cache, { registry })
+    assert.deepEqual(custom.entries.map((entry) => entry.id), ['acme-gateway'])
+    assert.equal(calls.includes('https://relay.example.com/v1/usage'), true)
+    assert.equal(calls.some((url) => url.includes('opencode')), false)
+    assert.equal(cache.has('custom:opencode-go2'), false, '旧 custom:<派生账号> 缓存被剪掉')
   } finally {
     restore()
   }

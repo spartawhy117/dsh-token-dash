@@ -10,10 +10,10 @@ export const OPENCODE_USAGE_FALLBACK = 'https://opencode.ai/api/v1/usage'
 export const COMMAND_CODE_CREDITS = 'https://api.commandcode.ai/alpha/billing/credits'
 export const OLLAMA_BALANCE = 'https://ollama.com/api/balance'
 export const OLLAMA_USAGE = 'https://ollama.com/api/usage'
-export const MINIMAX_REMAINS_CN = 'https://www.minimax.cn/v1/token_plan/remains'
-export const MINIMAX_REMAINS_CN_FALLBACK = 'https://api.minimax.cn/v1/token_plan/remains'
-export const MINIMAX_REMAINS_GLOBAL = 'https://www.minimax.io/v1/token_plan/remains'
-export const MINIMAX_REMAINS_GLOBAL_FALLBACK = 'https://api.minimax.io/v1/token_plan/remains'
+export const MINIMAX_REMAINS_CN = 'https://api.minimax.cn/backend/account/token_plan/remains_percent'
+export const MINIMAX_REMAINS_CN_FALLBACK = 'https://api.minimax.cn/backend/account/token_plan/remains_percent'
+export const MINIMAX_REMAINS_GLOBAL = 'https://api.minimax.io/backend/account/token_plan/remains_percent'
+export const MINIMAX_REMAINS_GLOBAL_FALLBACK = 'https://api.minimax.io/backend/account/token_plan/remains_percent'
 export const MINIMAX_BALANCE_CN = 'https://www.minimax.cn/account/query_balance'
 export const MINIMAX_BALANCE_GLOBAL = 'https://www.minimax.io/account/query_balance'
 export const GLM_QUOTA_CN = 'https://open.bigmodel.cn/api/monitor/usage/quota/limit'
@@ -273,7 +273,10 @@ function minimaxWindow(row, prefix, key) {
   const total = pickNumber(row[`current_${prefix}_total_count`])
   const counts = pickNumber(row[`current_${prefix}_usage_count`])
   const resetAt = minimaxEpoch(row[prefix === 'interval' ? 'end_time' : 'weekly_end_time'])
-  let usedPercent = remaining === null ? null : 100 - remaining
+  // 公开 API 返回已用百分比（current_interval_used_percent / current_weekly_used_percent），
+  // 旧响应仍是 remaining 百分比；两者互斥，空值不当作 0。
+  const used = pickNumber(row[`current_${prefix}_used_percent`])
+  let usedPercent = used !== null ? used : (remaining === null ? null : 100 - remaining)
   if (usedPercent === null && total !== null && total > 0 && counts !== null) {
     usedPercent = ((total - Math.max(0, counts)) / total) * 100
   }
@@ -324,6 +327,11 @@ export const PROVIDER_SOURCES = [
     legacy: 'glm',
     regions: ['cn', 'global'],
     hint: { ZAI_CODING_CN_API_KEY: 'cn', ZAI_API_KEY: 'global' },
+    // 路由归属白名单：仅用于按 baseURL 派生账号，与 quota URL 分开维护。
+    routeHosts: [
+      { host: 'open.bigmodel.cn', region: 'cn' },
+      { host: 'api.z.ai', region: 'global' },
+    ],
   },
   {
     id: 'moonshot',
@@ -332,6 +340,11 @@ export const PROVIDER_SOURCES = [
     legacy: 'kimi',
     regions: ['cn', 'global'],
     hint: {},
+    // Kimi Coding 路由 host；Moonshot balance host（api.moonshot.*）不参与派生。
+    routeHosts: [
+      { host: 'api.kimi.com', region: 'cn' },
+      { host: 'api.kimi.ai', region: 'global' },
+    ],
   },
   { id: 'openrouter', kind: 'api', currency: 'USD', legacy: 'openrouter' },
   {
@@ -348,6 +361,8 @@ export const PROVIDER_SOURCES = [
     currency: 'USD',
     // OPENCODE_API_KEY 为 pi-ai 对 opencode / opencode-go 的共用名；旧名保留兼容既有配置
     credential: { type: 'bearer', refs: ['OPENCODE_API_KEY', 'OPENCODE_GO_API_KEY'] },
+    // opencode.ai 同主机也托管 Zen；只有路径含 /go/ 的才是 OpenCode Go 订阅。
+    routeHosts: [{ host: 'opencode.ai', pathIncludes: '/go/', region: null }],
     quota: { url: OPENCODE_USAGE, fallbackUrl: OPENCODE_USAGE_FALLBACK, parse: parseOpenCodeUsage },
   },
   {
@@ -356,6 +371,7 @@ export const PROVIDER_SOURCES = [
     currency: 'USD',
     credential: { type: 'bearer', refs: ['COMMAND_CODE_API_KEY'] },
     preflight: { refs: ['COMMAND_CODE_ORG_ID'], param: 'orgId' },
+    routeHosts: [{ host: 'api.commandcode.ai', region: null }],
     quota: { url: COMMAND_CODE_CREDITS, parse: parseCommandCodeCredits },
   },
   {
@@ -372,6 +388,11 @@ export const PROVIDER_SOURCES = [
     currency: 'CNY',
     // 区域自动探测；凭据名只决定先探哪个区
     credential: { type: 'bearer', refs: ['MINIMAX_CN_API_KEY', 'MINIMAX_API_KEY'] },
+    // routeHost 与 quota 公开 host 成对：api.minimax.cn / api.minimax.io。
+    routeHosts: [
+      { host: 'api.minimax.cn', region: 'cn' },
+      { host: 'api.minimax.io', region: 'global' },
+    ],
     quota: {
       hint: { MINIMAX_CN_API_KEY: 'cn', MINIMAX_API_KEY: 'global' },
       probeTimeoutMs: 4000,
