@@ -43,11 +43,12 @@ test('真实 tarball 与 package.json#files 契约一致', () => {
   }
 })
 
-test('findPackProblems 接受 npm pack JSON 对象或数组输出', () => {
+test('findPackProblems 接受 npm pack 数组与 package-keyed JSON 输出', () => {
   const expected = new Set(['package.json', 'index.js'])
   const pack = packOf(['package.json', 'index.js'])
   assert.deepEqual(findPackProblems(firstPackMetadata(pack), expected), [])
   assert.deepEqual(findPackProblems(firstPackMetadata([pack]), expected), [])
+  assert.deepEqual(findPackProblems(firstPackMetadata({ [pkgName]: pack }), expected), [])
   assert.throws(() => firstPackMetadata([]), /未返回有效的 tarball metadata/)
 })
 

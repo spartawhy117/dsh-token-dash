@@ -80,7 +80,11 @@ export function findPackProblems(pack, expectedFiles) {
 
 /** npm pack --json returns an array in older npm and a single object in npm 12. */
 export function firstPackMetadata(result) {
-  const pack = Array.isArray(result) ? result[0] : result
+  const pack = Array.isArray(result)
+    ? result[0]
+    : result?.files === undefined && result !== null && typeof result === 'object'
+      ? Object.values(result)[0]
+      : result
   if (pack === undefined || pack === null || typeof pack !== 'object') {
     throw new Error('npm pack --json 未返回有效的 tarball metadata')
   }
