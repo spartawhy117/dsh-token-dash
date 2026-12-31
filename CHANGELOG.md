@@ -10,17 +10,15 @@ This file records the **new features** and **changes** of each release in Chines
 
 #### 修改
 
-- 已删除的自定义供应商：从 DSH 配置中删除自定义供应商后，看板和侧栏额度块不再显示它的今日消耗、模型明细和余额行；本地历史用量仍保留，重新配置同名路由后恢复显示。
-- OpenCode 双订阅启动显示：重启 DSH 后两个 OpenCode 订阅不再等待约 42 秒才出现；首轮探测等宿主服务就绪后再开始，探测失败时已配置的订阅仍显示占位行与查询失败，不会整行消失。
-- 订阅重查：连续多次点击「重新检测订阅配额」合并为一轮请求，不再重复探测。
+- 已删除供应商的残留数据清理：从 DSH 配置中删除自定义供应商后，看板和侧栏额度块不再显示它的今日消耗、模型明细和余额行；本地历史用量仍保留，重新配置同名路由后恢复显示。
+- 订阅检测统一提速：首轮探测改为等宿主服务就绪后再开始，不再因启动时序把已配置的订阅判成缺凭据，重启后订阅首次出现不再等待数十秒；探测失败的已配置订阅保留占位行并显示查询失败，不再整行消失；多次「重新检测订阅配额」合并为一轮请求。
 
 ### English
 
 #### Changes
 
-- Deleted custom providers: after a custom provider is removed from DSH configuration, the dashboard and sidebar quota block no longer show its today spend, model rows or balance row; local history is kept and returns if the same route is configured again.
-- OpenCode dual-subscription startup: after a DSH restart the two OpenCode subscriptions no longer wait about 42 seconds to appear; the first probe now starts once host services are ready, and a configured subscription keeps a visible placeholder with a query-failure state instead of disappearing when a probe fails.
-- Subscription refresh: repeated clicks on "Recheck subscription quota" merge into one round instead of repeating probes.
+- Cleanup of deleted-provider leftovers: after a custom provider is removed from DSH configuration, the dashboard and sidebar quota block no longer show its today spend, model rows or balance row; local history is kept and returns if the same route is configured again.
+- Unified faster subscription checks: the first probe now starts once host services are ready, so restart no longer misreads a configured subscription as missing its credential and subscriptions no longer wait tens of seconds to appear; a configured subscription that fails a probe keeps a visible placeholder with a query-failure state instead of disappearing; repeated "Recheck subscription quota" clicks merge into one round.
 
 ## [2.9.0] - 2026-12-26
 
