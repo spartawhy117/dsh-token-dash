@@ -440,4 +440,73 @@ export function accountFamilyOf(id, registry) {
 
 ## 九、自测反馈台
 
-暂无。后续施工与验收中的独立问题在此按 Issue 记录（先 issue 文档、后代码；归档前全部处置）。
+### Issue #1 [待验证] 2026-12-31 重启 DSH 后两个 OpenCode 订阅首次显示延迟约 42 秒
+
+#### 9.1 复现
+
+- 触发：DSH 重启后首次打开看板 / 侧栏额度块；本机 `2.9.1-local.1`，16:31:22（北京时间）启动。
+- 当前表现：首轮 `startup.refresh`（16:31:22–31）后 `vm build providers=3 / api=2 / subscription=1`，只含 `opencode-go`，不含 `opencode-go2`；`opencode-go` 本轮返回 404，`opencode-go2` 报 `missing-credential`（`OPENCODE_API_KEY_GO2`）。42 秒后（16:32:14）通过 `POST /providers/refresh` 才同时拿到两条订阅的 `quota.ok`，`vm build` 才变成 `providers=4 / subscription=2`。
+- 期望表现：重启后首轮探测即可拿到两个已配置且有凭据的 OpenCode 账号，不因启动时凭据服务尚未就绪而把 `opencode-go2` 判为缺凭据；已有同进程有效窗口时应在失败拍保留 stale 展示，而不是从列表消失。
+
+#### 9.2 关键时序 / 根因定位
+
+```text
+【第 1 步】DSH 启动：plugins 加载，token-dash host `apply` 就绪，`provider.startup.refresh` 在 16:31:22.507 触发
+【第 2 步：★问题根源】首轮探测中 `opencode-go2` 调 `credentials.resolve('OPENCODE_API_KEY_GO2')` 得到 undefined → `readDeclarativeSource` 返回 null → `readSubscriptions` / `readProviders` 记为 `missing-credential`、无快照
+【第 3 步】同时 `opencode-go` 返回 404（`.usage` 端点当时不可用），也没有快照；两者叠加使 VM `providers=3 / subscription=1`
+【第 4 步】16:32:14 手动 `POST /providers/refresh` 触发重新探测，此时凭据和端点已就绪，两条订阅同时 quota.ok，VM 变为 `subscription=2`
+【对比】同进程内后续拍点成功（16:33:25）证明 KV 与网络无问题，问题只在首轮启动拍；且手动重查连发 5 次说明启动恢复链路缺少合并或冷却
+【修复】结构性方案：启动 gate 等齐服务后单轮探测；账号登记与观测分离（失败是状态、不是删行）；探测结果事务化原子发布；refresh 单在途合并；同进程 stale 保留
+```
+
+#### 9.3 结论
+
+- 根因（已确认日志事实）：首轮 `startup.refresh` 时 `opencode-go2` 的 `OPENCODE_API_KEY_GO2` 解析为空，`opencode-go` 端点返回 404；两个失败使两条订阅都不产出有效窗口，`opencode-go2` 在 VM 中被整体过滤。凭据文件实际存在该 key，约 42 秒后同一账号可 quota.ok，说明是启动阶段的服务就绪 / 竞争时序，而非配置缺失。待确认点：`opencode-go` 的 404 是否同一启动窗口内的短暂不可用，需要用带 host 阶段时间戳的日志复现确认。
+- 修复前：点击刷新前看板只有 1 条订阅（opencode-go 且 0 窗口 404 状态），`opencode-go2` 整行不可见。
+- 修复后方向（待实施）：见 §9.4 结构性方案；不在首轮硬编码「等多久」，改为依赖服务就绪门 + 账号状态与探测观测分离 + 事务化发布 + 刷新合并。
+- 不变路径：不读取 `.credentials.yaml`；仍只经 `ctx.credentials.resolve`；派生账号仍不回退 family 凭据；`providerKinds` 不被误写。
+
+#### 9.4 修复方案（已确认）
+
+前一版（短重试 + 空卡 + 合并）属于症状补丁，**不采纳**。用户已确认采用以下结构性方案：
+
+| 层 | 改造 | 为什么不是补丁 |
+|---|---|---|
+| 启动门槛 | `index.js` 的 `apply` 以 `ctx.inject(['llm', 'settings', 'credentials', 'webServer'])` 建立 gate；取齐服务后再启动 `startupRefresh`，只跑一轮全量探测 | 从源头消掉「凭据服务尚未就绪却先判定缺凭据」的竞态，不靠时长猜测 |
+| 登记与观测分离 | 新账号身份只来自 `discoverAccounts` 的 registry；`providers[]` 按 registry 全量出卡（缺快照时 `status: loading/unconfigured`），「查询失败 / 缺凭据」是账号状态而不是「整行消失」 | 把「是否配置」与「是否有额度数据」拆成两个事实，派生账号不再因一次探测失败被隐藏 |
+| 结果事务化 | 每轮探测是一次 transaction：`{ accounts, snapshots, failures, completedAt }` 一次性原子发布；`/summary` / `/usage` / `/providers/refresh` 共享同一 transaction，未完成前读上一版本 | 不再按单个源各自往 Map 里写，避免半轮快照污染已发布视图 |
+| 去重合并 | `/providers/refresh` 与定时探测共用同一个 in-flight promise；重复 POST 合并到当前轮；手动刷新只在当前轮结束后按需补一轮 | 5 次重复探测从模型上消失，不依赖按钮 `disabled` |
+| 跨轮 stale | 同进程旧成功窗口（含新 `_stale` 标记）在后续失败轮保留；若要在重启后也立刻有数据，需要额外“上次成功快照”缓存层 | 用一致性语义处理失败，而不是让失败把已有信息抹掉 |
+
+**实施顺序**：① 启动 gate + 结果事务化（`index.js`）；② 账号登记与观测分离（`adapters.js` / `core.js` / 测试）；③ 刷新合并 + stale 语义（`index.js` / `adapters.js`）。三类方案互不依赖，可按阶段评审；不改 `daily.json` 与凭据读取边界。
+
+**落点与 diff（实施前施工图）**
+
+| 落点 | 结果 |
+|---|---|
+| `index.js` · `apply` | 等 `credentials` / `llm` / `settings` 就绪后再起首轮探测；未就绪不提前判缺凭据 |
+| `index.js` · `refreshProviderCache` | 候选视图局部构建，完成后一次性原子发布 registry + snapshots |
+| `adapters.js` · `readProviders` | registry 中已配置但本轮没有有效快照的派生账号，输出 loading 订阅条目；有窗口快照时被真实条目替换 |
+| `index.js` · `/providers/refresh` | 单在途 `subscriptionRefresh` 合并重复 POST，返回同一 `done` |
+| `adapters.js` · `readCachedSource` | 失败轮沿用同进程旧有效窗口并标 `_stale`（契约不变，补单测） |
+
+**为何这些改动不是补丁**：gate 让启动顺序由宿主依赖声明保证；loading 条目把「配置存在」与「快照是否有数据」拆成两个事实；候选视图保证 `/summary` 不会读到半轮结果；refresh 合并让重复请求在模型上消失。
+
+#### 9.5 不改的位置与理由
+
+- `src/store.js`：不新增持久化锁存；观测不进入账本。
+- `client.js`：不改展示逻辑；延迟根因在 host 首轮探测。
+- `.credentials.yaml`：仍不读取，凭据只经 `ctx.credentials.resolve`。
+
+#### 9.6 验收
+
+- 环境与方式：本机 desktop 退出后重启，空缓存下观察 `[TD:provider] startup.refresh` 到 `vm build` 的首轮日志；目标：首轮 `providers=4 / subscription=2`，失败时账号状态可见而非整行消失。
+- 补充：连续 5 次 `POST /providers/refresh` 在单在途窗口内只产生 1 轮探测；启动 gate 后 startup 只触发一轮全量探测。
+- 前置确认：`opencode-go` 404 的端点 / 响应需在复现时一并记录（本日志未保留响应体）。
+- 结果：代码已实施；L1 `npm test` 346 通过 / 1 本地构建跳过、L2 `npm run test:integration` 通过；L3 桌面重启验证通过（`2.9.1-local.2`，`startup.refresh` 16:23:07.255 → `opencode-go2 quota.ok` 16:23:08.517，`vm build providers=4 / subscription=2`）。
+
+#### 9.7 日志取证
+
+- 16:31:22.507 `startup.refresh`；16:31:31.993 `provider slow probeMs=9485`，failures 含 `opencode-go2`；16:31:31.994 `adapter.opencode quota.fail http 404`；16:31:31.996 `adapter.opencode-go2 detect.fail missing-credential refs=['OPENCODE_API_KEY_GO2']`；16:31:31.999 `vm build providers=3 api=2 subscription=1`。
+- 16:32:14.254 `adapter.opencode quota.ok windows=3` + `adapter.opencode quota.ok account=opencode-go2 windows=3` + `provider subscriptions.refreshed ids=['opencode-go','opencode-go2']`；随后 16:32:15 又连续 4 次 `subscriptions.refreshed`（共 5 次）。
+- 16:33:25.500 `vm build providers=4 api=2 subscription=2`（下一拍全量探测后稳定）。

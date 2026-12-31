@@ -7,6 +7,7 @@
 
 | 版本 | 日期 | 主要变更 |
 |---|---|---|
+| v3.24 | 2026-12-31 | 自定义 provider 生命周期门卫：`discoverAccounts` registry 带冻结 `activeIds`（活跃自定义路由）；`buildSummary` / `buildUsage` 对非内置 provider 做存在性过滤，已删除自定义路由的历史用量不建卡、不汇总；旧宿主 `ok=false` / 缺 `activeIds` 保持原展示 |
 | v3.23 | 2026-12-26 | 订阅多账号：运行时按活跃路由 `baseURL` 命中显式 `routeHosts`，按账号隔离 credentials / cache / quota failures；registry 与 snapshots 原子发布；VM 提供 family / accountIndex，P1–P4 按账号展示与相邻分组 |
 | v3.22 | 2026-12-21 | 路由准入适配 DSH 0.3.x（Issue #5）：宿主认证通过后传入 `peer` 的请求直接放行，远程入口（tailnet / 反向代理 / PWA）不再 403；无 `peer` 的宿主保留原回环判定 |
 | v3.21 | 2026-12-18 | 统一取数与刷新节奏（Issue #1）：P1–P4 共用客户端 `vmStore`，唯一 timer = `prefs.refreshMs`，打开入口 / 切 range / 保存 prefs 不再发数据请求；宿主按 `refreshMs` 到期同步 force 探测 + 启动全量刷新（`startup.refresh`），`/usage` 不触发探测；按源连续失败 3 次才显示「数据获取失败」；prefs 保存后本地合成 summary 即时生效 |
@@ -229,6 +230,7 @@ flowchart TD
 - **去重**：`ingest` 按 `event.seq` + `watermarks` 幂等；`backfill` 与实时共用同一 `ingest`。
 - **缓存**：`readProviders` 按源缓存（成功 60s / 失败 10s / in-flight 复用），`429` 按 `Retry-After` 退避；探测拍点按 `prefs.refreshMs`（force 忽略源 `until`）见 §刷新链路与选卡口径。
 - **不重算**：`buildSummary` 的 `cost` 全部来自 `daily.json`；快照只提供 `balance` / `windows` / `currency` / `kind`，**不参与金额计算**。
+ - **存在性门卫**：内置 9 家始终可见；非内置 provider 只有在 `registry.activeIds`（本轮活跃自定义路由）中才进入 VM；已从 DSH 配置删除的自定义路由不再出现在 `providers[]` / `/usage`，历史 `daily.json` 行保留、同名配置恢复后自动重新展示（见 `bug_provider_lifecycle.md`）。
 - **冷启动**：`backfill` 与实时 ingest 以 `pricingReady`（≤5s）为计价基线，超时降级并记 `pricing.ready`。
 
 ## 数据备份（P3 导出 / 导入）

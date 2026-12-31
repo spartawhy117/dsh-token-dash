@@ -11,6 +11,7 @@ import {
   normalizeProvider,
   pricingLinks,
   providerCurrency,
+  providerDescriptor,
   providerFromModel,
   providerKind,
   providerLabel,
@@ -317,6 +318,18 @@ function normalizeProviderInfo(input) {
   return Object.entries(input).map(([id, value]) => ({ id, ...(value ?? {}) }))
 }
 
+/** 内置 family 永远可见；非内置 provider 只有本轮活跃路由命中时才进入 VM。 */
+function isVisibleProvider(id, registry) {
+  const normalized = normalizeProvider(id)
+  if (normalized === 'unknown') return false
+  if (providerDescriptor(normalized) !== null) return true
+  // 旧宿主 / 缺配置能力时 registry.ok=false 或未提供 activeIds：不启用删除门卫，保持原展示。
+  if (registry?.ok === false) return true
+  const activeIds = registry?.activeIds
+  if (!Array.isArray(activeIds)) return true
+  return activeIds.includes(normalized)
+}
+
 const BILLING_MODES = new Set(['api', 'subscription'])
 
 function emptyTotals() {
@@ -456,6 +469,7 @@ export function buildUsage(state, prefs, range, now, providerInfoInput, registry
   // billingModes / providerCurrency 的账号键 → family 键回退（family 来自本轮 registry）。
   const familyOf = (id) => registry?.byId?.[id]?.family ?? id
   const isHidden = (id) => hidden.has(id) || hidden.has(familyOf(id))
+  const isVisible = (id) => isVisibleProvider(id, registry)
   const info = new Map()
   for (const item of normalizeProviderInfo(providerInfoInput)) {
     const id = normalizeProvider(item.id ?? item.provider)
@@ -484,7 +498,7 @@ export function buildUsage(state, prefs, range, now, providerInfoInput, registry
     return point
   }
   const add = (providerId, modelId, row, point, ts = now) => {
-    if (isHidden(providerId)) return
+    if (isHidden(providerId) || !isVisible(providerId)) return
     const meta = info.get(providerId)
     const kind = resolveProviderKind(state, prefs, providerId, meta, registry)
     const billable = kind === 'api'
@@ -611,7 +625,7 @@ export function buildUsage(state, prefs, range, now, providerInfoInput, registry
 
   // 已检测 provider 先占位 0 桶：范围无消耗（或只有订阅）时两格卡仍要显示 ¥0.00 而不是空白
   for (const [providerId, meta] of info) {
-    if (isHidden(providerId)) continue
+    if (isHidden(providerId) || !isVisible(providerId)) continue
     totals[usageCurrency(providerId, meta, prefs, familyOf(providerId))] ??= emptyTotals()
   }
   if (Object.keys(totals).length === 0) totals.CNY = emptyTotals()
@@ -703,13 +717,14 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
   const familyOf = (id) => registry?.byId?.[id]?.family ?? id
   const isHidden = (id) => hidden.has(id) || hidden.has(familyOf(id))
   const derivedAccount = (id) => registry?.byId?.[id]?.primary === false
+  const isVisible = (id) => isVisibleProvider(id, registry)
 
   for (const item of providerInfo) {
     // mode 是快照内部字段，剥离后不进入 VM
     // _stale 是快照内部字段：剥离后以只读 stale 进 VM（与 mode 同口径）
     const { plans: legacyPlans, mode: _mode, _stale: _rawStale, ...info } = item
     const id = normalizeProvider(info.id ?? info.provider)
-    if (id === 'unknown' || isHidden(id)) continue
+    if (id === 'unknown' || isHidden(id) || !isVisible(id)) continue
     const kind = resolveProviderKind(state, prefs, id, item, registry)
     const family = familyOf(id)
     const currency = usageCurrency(id, item, prefs, family)
@@ -734,6 +749,7 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
   // #41/#42：unknown 行按模型名前缀视图层归因（不改 daily.json）；models 与 provider.usage 均为当月口径（#42 回退跨月累计）
   const unpriced = []
   const accumulate = (providerId, modelId, row, isToday, dayTs) => {
+    if (!isVisible(providerId)) return
     const meta = providerInfo.find((item) => normalizeProvider(item.id ?? item.provider) === providerId)
     const kind = resolveProviderKind(state, prefs, providerId, meta, registry)
     const provider = providerMap.get(providerId) ?? providerEmpty(providerId, kind)
@@ -838,7 +854,7 @@ export function buildSummary(state, prefs, now, providerInfoInput, activeProvide
   // '-' 占位（中转无默认模型）在该 provider 出现任何真实模型行后不再补
   for (const info of providerInfo) {
     const id = normalizeProvider(info.id ?? info.provider)
-    if (id === 'unknown' || isHidden(id)) continue
+    if (id === 'unknown' || isHidden(id) || !isVisible(id)) continue
     // 派生账号不补「配置即可见」默认模型占位行：只有主账号沿用现有补行规则
     if (derivedAccount(id)) continue
     const fallbackModel = defaultModelFor(id)

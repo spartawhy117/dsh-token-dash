@@ -37,7 +37,7 @@ test('refreshProviderCache 以 force 全量探测并记录开始时间', () => {
 
 test('registry 与 snapshots 作为一个已发布视图供 route 和 core 消费', () => {
   assert.match(source, /const registry = await discoverAccounts\(scoped, prefs\)/)
-  assert.match(source, /publishProviderView\(registry, data\)/)
+  assert.match(source, /publishProviderView\(committed\.registry, committed\.snapshots\)/)
   assert.match(source, /buildSummary\(state, prefs, Date\.now\(\), view\.snapshots, activeParam, lastSeenProvider, view\.registry\)/)
   assert.match(source, /buildUsage\(state, prefs, range, Date\.now\(\), view\.snapshots, view\.registry\)/)
   assert.match(source, /stampProviderKinds\(state, data, registry\)/)

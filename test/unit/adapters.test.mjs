@@ -1280,6 +1280,9 @@ test('discoverAccounts：主账号 + routeHosts 命中的派生账号，冻结�
   assert.equal(Object.isFrozen(registry.byId), true)
   assert.equal(Object.isFrozen(registry.derivedIds), true)
   assert.equal(Object.isFrozen(registry.skips), true)
+  assert.equal(Object.isFrozen(registry.activeIds), true)
+  assert.equal(registry.activeIds.includes('opencode-go2'), true)
+  assert.equal(registry.activeIds.includes('opencode-go'), false)
   assert.equal(registry.accounts.length, 10)
   assert.equal(registry.accounts[0].primary, true)
   assert.equal(registry.accounts[0].id, 'deepseek-official')
@@ -1293,16 +1296,20 @@ test('discoverAccounts：主账号 + routeHosts 命中的派生账号，冻结�
 
 test('discoverAccounts：旧宿主缺少 llm / settings 时派生整体跳过，主账号照旧', async () => {
   const { discoverAccounts } = await import('../../src/adapters.js')
-  for (const ctx of [ctxWith({}), routeCtx({ routes: {} })]) {
-    const registry = await discoverAccounts(ctx, {})
-    assert.equal(registry.accounts.length, 9)
-    assert.deepEqual(registry.derivedIds, [])
-  }
+  const noLlm = await discoverAccounts(ctxWith({}), {})
+  assert.equal(noLlm.accounts.length, 9)
+  assert.deepEqual(noLlm.derivedIds, [])
+  assert.equal(noLlm.activeIds, null)
+  const emptyRoutes = await discoverAccounts(routeCtx({ routes: {} }), {})
+  assert.equal(emptyRoutes.accounts.length, 9)
+  assert.deepEqual(emptyRoutes.derivedIds, [])
+  assert.deepEqual(emptyRoutes.activeIds, [])
   const noSettings = { get: (name) => (name === 'llm' ? { listProviders: () => [{ id: 'opencode-go2', name: 'x' }] } : undefined) }
   const reg = await discoverAccounts(noSettings, {})
   assert.equal(reg.ok, false)
   assert.equal(reg.reason, 'no-settings')
   assert.deepEqual(reg.derivedIds, [])
+  assert.equal(reg.activeIds, null)
 })
 
 test('discoverAccounts：opencode.ai 非 /go/ 路径与清单外主机不派生；host 别名不派生', async () => {
@@ -1369,7 +1376,11 @@ test('readProviders：派生账号缺自己的 Key 时不回退 family Key，也
   try {
     const ctx = routeCtx({ routes: { 'opencode-go2': OPENCODE_ROUTE }, keys: { OPENCODE_API_KEY: 'sk-main' } })
     const providers = await readProviders(ctx, {}, new Map())
-    assert.equal(providers.find((item) => item.id === 'opencode-go2'), undefined)
+    const placeholder = providers.find((item) => item.id === 'opencode-go2')
+    assert.notEqual(placeholder, undefined, '配置仍在但缺凭据时保留失败占位快照')
+    assert.equal(placeholder.windows.length, 0)
+    assert.equal(placeholder.kind, 'subscription')
+    assert.deepEqual(placeholder.quotaError, { kind: 'missing-credential' })
     assert.equal(calls.some((item) => item.auth === 'Bearer sk-main'), true, '只有主账号使用了 family Key')
     const main = providers.find((item) => item.id === 'opencode-go')
     assert.equal(main.windows[0].usedPercent, 10)
@@ -1396,7 +1407,11 @@ test('readProviders：派生账号配额失败不回落 /v1/usage 自定义余�
     const cache = new Map()
     const providers = await readProviders(ctx, {}, cache)
     // 派生账号只请求同主机官方端点；回退到 /api/v1/usage 也算同主机官方端点，不触达自定义余额
-    assert.equal(providers.find((item) => item.id === 'opencode-go2'), undefined, '404 without old quota evidence must not publish a subscription snapshot')
+    const failed = providers.find((item) => item.id === 'opencode-go2')
+    assert.notEqual(failed, undefined, '404 时保留失败占位快照（无窗口、非 API 余额卡）')
+    assert.equal(failed.windows.length, 0)
+    assert.equal(failed.kind, 'subscription')
+    assert.deepEqual(failed.quotaError, { kind: 'http', status: 404 })
     assert.equal(calls.every((item) => item.url === 'https://opencode.ai/zen/go/v1/usage' || item.url === 'https://opencode.ai/api/v1/usage'), true)
     assert.equal(providers.find((item) => item.id === 'opencode-go2' && item.kind === 'api'), undefined, '派生账号不得产生 Sub2API 余额卡')
     assert.equal(providers.customProbes.some((item) => item.provider === 'opencode-go2'), false, 'derived route is excluded from Sub2API balance probes')
@@ -1422,7 +1437,10 @@ test('readProviders：两账号同一 family 一成一败互不影响（缓存�
     const cache = new Map()
     const first = await readProviders(ctx, {}, cache)
     assert.equal(first.find((item) => item.id === 'opencode-go').windows.length, 1)
-    assert.equal(first.find((item) => item.id === 'opencode-go2'), undefined)
+    const second = first.find((item) => item.id === 'opencode-go2')
+    assert.notEqual(second, undefined, '503 时保留失败占位快照')
+    assert.equal(second.windows.length, 0)
+    assert.equal(second.quotaError.kind, 'http')
     assert.ok(secondCalls > 0, 'derived account quota request is attempted')
     assert.equal(first.failures.some((item) => item.id === 'opencode-go2'), true)
     const mainAfterFirst = mainCalls

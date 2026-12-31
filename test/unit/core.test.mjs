@@ -688,6 +688,40 @@ test('自定义 provider：本地 CNY 用量保留，余额 USD 用 balance.curr
   assert.ok(acme.usage.monthCost > 0)
 })
 
+test('自定义 provider：配置已删除（activeIds 不含）后历史行不建卡、不汇总', () => {
+  const now = new Date(2026, 11, 31, 10, 0, 0).getTime()
+  const state = emptyState()
+  addRecord(state, { ts: now, provider: 'toto', model: 'gpt-6.3-astra', input: 1_000_000, output: 0 })
+  const registry = { accounts: [], byId: {}, derivedIds: [], skips: [], activeIds: ['tencent', 'apinode'], ok: true }
+  const summary = buildSummary(state, {}, now, [], null, null, registry)
+  assert.equal(summary.providers.some((item) => item.id === 'toto'), false)
+  assert.equal(summary.breakdown.models.some((row) => row.providerId === 'toto'), false)
+  const usage = buildUsage(state, {}, 'all', now, [], registry)
+  assert.equal(usage.models.some((row) => row.providerId === 'toto'), false)
+  // 同名路由恢复配置后，历史行重新可见
+  const restored = buildSummary(state, {}, now, [], null, null, { ...registry, activeIds: ['tencent', 'apinode', 'toto'] })
+  assert.equal(restored.providers.some((item) => item.id === 'toto'), true)
+})
+
+test('自定义 provider：活跃但无快照仍建卡；内置 family 无 activeIds 也保持可见', () => {
+  const now = new Date(2026, 11, 31, 10, 0, 0).getTime()
+  const state = emptyState()
+  addRecord(state, { ts: now, provider: 'tencent', model: 'deepseek-v4.1-flash', input: 1_000_000, output: 0 })
+  addRecord(state, { ts: now, provider: 'zhipu', model: 'glm-5.3', input: 1_000_000, output: 0 })
+  const registry = { accounts: [], byId: {}, derivedIds: [], skips: [], activeIds: ['tencent'], ok: true }
+  const summary = buildSummary(state, {}, now, [], null, null, registry)
+  assert.equal(summary.providers.some((item) => item.id === 'tencent'), true)
+  assert.equal(summary.providers.some((item) => item.id === 'zhipu'), true)
+})
+
+test('自定义 provider：registry 无 activeIds / ok=false 时保持兼容展示', () => {
+  const now = new Date(2026, 11, 31, 10, 0, 0).getTime()
+  const state = emptyState()
+  addRecord(state, { ts: now, provider: 'toto', model: 'gpt-6.3-astra', input: 1_000_000, output: 0 })
+  const legacy = { accounts: [], byId: {}, derivedIds: [], skips: [], ok: false }
+  assert.equal(buildSummary(state, {}, now, [], null, null, legacy).providers.some((item) => item.id === 'toto'), true)
+})
+
 test('SummaryVM 透传 showPill / showSidebarQuota / sidebarQuotaMode，缺省为 true / true / all', () => {
   const now = new Date(2026, 11, 14, 10, 0, 0).getTime()
   const state = emptyState()

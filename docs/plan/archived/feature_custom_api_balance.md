@@ -144,3 +144,20 @@ flowchart TD
 CL：N/A（git 仓，commit 99a7c68）
 
 **遗留**：无
+
+### Issue #2 [已修复] 2026-12-31 本机删除自定义供应商后，看板仍展示其今日消耗与余额
+
+**根因**：`buildSummary` 的 `providerMap` 同时由本轮快照与 `daily.json` 历史桶构成；删除自定义路由只让快照和自定义余额探测消失，历史桶仍调用 `providerEmpty` 建卡。
+
+```text
+【第 1 步】llm-pi-ai 独立行 / providers 字典接入 toto；记账写入 daily.json 的 toto 桶
+【第 2 步：★问题根源】buildSummary 遍历历史 days 的 providers 桶 → providerMap 为只存在于账本的 toto 建卡
+【第 3 步】readActiveProviders / discoverCustomRoutes 不再列出已删 toto → 快照与 custom:toto 清空，但历史桶仍在 → providers[] 仍含 toto，今日 ¥0.00、余额 —
+【对比】prefs.billingModes[toto] === hide 时 isHidden 会过滤；配置删除没有自动隐藏路径
+【修复】registry 附本轮活跃自定义 provider id 集合；buildSummary / buildUsage 对非内置 provider 做存在性门卫，历史行不再独自撑卡
+```
+
+**处理**：`src/adapters.js · discoverAccounts` 增加冻结 `activeIds`（旧宿主为 null）；`src/core.js · isVisibleProvider` 在 `buildSummary` 与 `buildUsage` 统一门卫，`index.js` 沿用同一 registry；`daily.json` 历史桶不删、不迁移。
+CL：未提交（本地修复；`2.9.1-local.1` 已打包）
+
+**遗留**：旧宿主缺 `llm.listProviders` 时降级保持现状；`tencent` 这类无快照的活跃路由依赖 `activeIds` 判定，已有单测覆盖。

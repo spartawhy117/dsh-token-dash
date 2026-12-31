@@ -4,6 +4,24 @@
 
 This file records the **new features** and **changes** of each release in Chinese and English. Each entry leads with its topic, then the change and its result; format follows [Keep a Changelog](https://keepachangelog.com/).
 
+## [2.9.1] - 2026-12-31
+
+### 中文
+
+#### 修改
+
+- 已删除的自定义供应商：从 DSH 配置中删除自定义供应商后，看板和侧栏额度块不再显示它的今日消耗、模型明细和余额行；本地历史用量仍保留，重新配置同名路由后恢复显示。
+- OpenCode 双订阅启动显示：重启 DSH 后两个 OpenCode 订阅不再等待约 42 秒才出现；首轮探测等宿主服务就绪后再开始，探测失败时已配置的订阅仍显示占位行与查询失败，不会整行消失。
+- 订阅重查：连续多次点击「重新检测订阅配额」合并为一轮请求，不再重复探测。
+
+### English
+
+#### Changes
+
+- Deleted custom providers: after a custom provider is removed from DSH configuration, the dashboard and sidebar quota block no longer show its today spend, model rows or balance row; local history is kept and returns if the same route is configured again.
+- OpenCode dual-subscription startup: after a DSH restart the two OpenCode subscriptions no longer wait about 42 seconds to appear; the first probe now starts once host services are ready, and a configured subscription keeps a visible placeholder with a query-failure state instead of disappearing when a probe fails.
+- Subscription refresh: repeated clicks on "Recheck subscription quota" merge into one round instead of repeating probes.
+
 ## [2.9.0] - 2026-12-26
 
 ### 中文

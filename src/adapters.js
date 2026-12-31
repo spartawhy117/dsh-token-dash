@@ -932,14 +932,17 @@ async function readCachedSource(ctx, prefs, source, cache, force = false, accoun
       const stored = stalePrevious ?? (noDerivedQuota ? null : data === null && previous !== null ? { ...previous, _stale: true } : data)
       const failed = data === null || data?._rateLimited === true || noDerivedQuota
       const until = data?._rateLimited === true ? cacheExpiry(data, at) : failed ? at + TTL_FAIL : cacheExpiry(data, at)
-      cache.set(account.id, { at, ok: !failed, data: stored, promise: null, until })
+      cache.set(account.id, { at, ok: !failed, data: stored, promise: null, until, ...(failed && detail !== null ? { error: detail } : {}) })
+      // 派生账号没有有效窗口时，返回值仍要区分「本轮真失败（带 _quotaError）」与「凭据未命中（null）」；
+      // 占位快照由 readProviders 统一按 derivedErrors / 缓存失败态生成，不在这里伪造条目。
       if (account.primary === false && data === null && stored !== null) return stored
-      return stalePrevious ?? (noDerivedQuota ? null : data)
+      if (noDerivedQuota && stored === null) return { ...(data ?? {}), windows: [], _quotaError: detail ?? (data === null ? { kind: 'missing-credential', refs: account.credentialRef ? [account.credentialRef] : [] } : { kind: 'no-quota' }) }
+      return stalePrevious ?? data
     })
     .catch((error) => {
       const at = Date.now()
       const stored = previous !== null ? { ...previous, _stale: true, _quotaError: errorDetail(error) } : null
-      cache.set(account.id, { at, ok: false, data: stored, promise: null, until: at + TTL_FAIL })
+      cache.set(account.id, { at, ok: false, data: stored, promise: null, until: at + TTL_FAIL, error: errorDetail(error) })
       if (account.primary === false && previousHasEvidence) return stored
       throw error
     })
@@ -1082,6 +1085,10 @@ function readRouteCandidates(ctx) {
     const id = normalizeProvider(item?.id)
     if (id !== 'unknown') activeNames.set(id, typeof item?.name === 'string' ? item.name : id)
   }
+  // 活跃清单里非内置（自定义）路由即视为仍存在；内置 family 由静态 registry 保证。
+  const activeIds = [...activeNames.keys()]
+    .filter((id) => !isSupportedProvider(id))
+    .sort()
   const list = []
   for (const [rawId, profile] of Object.entries(profiles.providers)) {
     const id = normalizeProvider(rawId)
@@ -1096,7 +1103,7 @@ function readRouteCandidates(ctx) {
     list.push({ id, baseURL, credentialRef, profile, activeName: activeNames.get(id) ?? id })
   }
   list.sort((left, right) => left.id.localeCompare(right.id))
-  return { ok: true, routes: list }
+  return { ok: true, routes: list, activeIds }
 }
 
 /** 派生账号的 route host：从命中 source.routeHosts 的相同 baseURL 反查（已由 deriveAccountFamily 保证）。 */
@@ -1131,7 +1138,7 @@ function frozenCopy(account) {
 /**
  * 本轮不可变 AccountRegistry：主账号（每 family 一条）+ 由 routeHosts 派生的额外账号。
  * 纯读取宿主配置，不发请求、不读凭据值；返回深度冻结对象，不暴露可变内部结构。
- * 返回值形状：{ accounts, byId, derivedIds, skips, ok?, reason? }。
+ * 返回值形状：{ accounts, byId, derivedIds, skips, activeIds, ok?, reason? }。
  */
 export async function discoverAccounts(ctx, prefs) {
   const primaries = PROVIDER_SOURCES.map((source) => frozenCopy({ id: source.id, family: source.id, primary: true }))
@@ -1145,6 +1152,7 @@ export async function discoverAccounts(ctx, prefs) {
       byId: Object.freeze(makeById(primaries)),
       derivedIds: Object.freeze([]),
       skips: Object.freeze(skips),
+      activeIds: null,
       ok: false,
       reason: candidates.reason,
     })
@@ -1177,6 +1185,7 @@ export async function discoverAccounts(ctx, prefs) {
     byId: Object.freeze(makeById(all)),
     derivedIds: Object.freeze(derivedIds),
     skips: Object.freeze(skips),
+    activeIds: Object.freeze([...new Set(candidates.activeIds ?? [])]),
     ok: true,
   })
 }
@@ -1373,12 +1382,16 @@ export async function readProviders(ctx, prefs, cache = new Map(), options = {})
   const out = []
   const misses = []
   const failures = []
+  // 每个派生订阅账号本轮的真实失败原因（与 failures 的日志口径分离）：
+  // 结果 value 自带的 _quotaError（404/503/解析失败等）优先，其次是凭据未命中的 missing-credential。
+  const derivedErrors = new Map()
   results.forEach((result, index) => {
     const account = accounts[index]
     const id = account.id
     if (result.status !== 'fulfilled') {
       misses.push(`${id}:error`)
       failures.push({ id, error: errorDetail(result.reason), ...(account.primary === false ? { account: id } : {}) })
+      if (account.primary === false) derivedErrors.set(id, errorDetail(result.reason))
       return
     }
     if (result.value === null) {
@@ -1389,6 +1402,7 @@ export async function readProviders(ctx, prefs, cache = new Map(), options = {})
         : (source?.credential?.refs ?? [])
       misses.push(`${id}:none`)
       if (refs.length > 0) failures.push({ id, error: { kind: 'missing-credential', refs }, ...(account.primary === false ? { account: id } : {}) })
+      if (account.primary === false) derivedErrors.set(id, { kind: 'missing-credential', refs })
       return
     }
     if (visibleEntry(result.value, prefs) !== true) { misses.push(`${id}:hidden`); return }
@@ -1398,6 +1412,7 @@ export async function readProviders(ctx, prefs, cache = new Map(), options = {})
       misses.push(`${id}:no-quota`)
       const detail = quotaErrorOf(value)
       if (detail !== null) failures.push({ id, error: detail, account: id })
+      derivedErrors.set(id, detail ?? { kind: 'no-quota' })
       return
     }
     const family = account.family
@@ -1416,6 +1431,35 @@ export async function readProviders(ctx, prefs, cache = new Map(), options = {})
   out.customSkip = custom.skip
   out.misses = misses
   out.failures = failures
+  // 账号登记与观测分离：registry 中已配置的派生订阅账号，即使本轮没有快照，
+  // 也保留一条可渲染的占位快照（失败状态由 failures / quotaError 表达，不整行消失）。
+  const failedIds = new Map(failures.filter((item) => item.account !== undefined || item.id !== undefined)
+    .map((item) => [item.id, item]))
+  for (const account of accounts) {
+    if (account.primary !== false) continue
+    if (out.some((item) => item.id === account.id)) continue
+    if (prefs?.billingModes?.[account.id] === 'hide') continue
+    const source = sourceOf(account.family)
+    if (source?.kind !== 'subscription') continue
+    const family = account.family
+    const failure = failedIds.get(account.id)
+    const cachedError = cache.get(account.id)?.error
+    const detail = derivedErrors.get(account.id) ?? cachedError ?? failure?.error ?? null
+    const quotaError = detail === undefined || detail === null
+      ? { kind: 'loading' }
+      : (detail.kind === 'http' ? { kind: 'http', status: detail.status } : { kind: detail.kind ?? 'error' })
+    out.push(toSnapshot({
+      id: account.id,
+      name: accountNameOf(account, source),
+      kind: 'subscription',
+      mode: 'subscription',
+      currency: providerCurrency(family),
+      family,
+      windows: [],
+      _quotaError: quotaError,
+      fetchedAt: Date.now(),
+    }))
+  }
   // 缓存命中的源计时趋近 0，最慢者即真实拖慢探测的源
   out.slowest = timings.length === 0 ? null : timings.reduce((a, b) => (b.ms > a.ms ? b : a))
   return out

@@ -510,6 +510,8 @@ export function apply(ctx) {
     const webServer = scoped.webServer
     if (webServer === undefined) return
     let providerRefresh = null
+    // 订阅重查单在途：重复 POST 合并到同一轮，避免启动 / 恢复阶段连发多轮探测。
+    let subscriptionRefresh = null
     // 冷启动标记：首轮探测必须同步等待（否则空面板）；/usage 仅在未 bootstrap 时兜底等待一次
     let providerBootstrapped = false
     const refreshProviderCache = async () => {
@@ -521,9 +523,10 @@ export function apply(ctx) {
         const registry = await discoverAccounts(scoped, prefs)
         const nextCache = new Map(providerCache)
         const data = await readProviders(scoped, prefs, nextCache, { force: true, registry })
-        // 适配器在 nextCache 中完成整轮写入；先替换缓存引用，再同一赋值发布 registry + snapshots。
+        // 本轮结果先在局部构建候选视图，完成后再一次性提交；期间 /summary 仍读上一版本。
+        const committed = Object.freeze({ registry, snapshots: Object.freeze([...data]) })
         providerCache = nextCache
-        publishProviderView(registry, data)
+        publishProviderView(committed.registry, committed.snapshots)
         providerBootstrapped = true
         const probeElapsed = Date.now() - probeStartedAt
         // 慢刷新：一次探测超过 5s 会连带阻塞排队中的请求，单独留痕便于定位是哪一轮、哪些源拖慢
@@ -688,45 +691,54 @@ export function apply(ctx) {
             return
           }
           if (url.pathname === `${ROUTE_PREFIX}/providers/refresh` && req.method === 'POST') {
-            // 用一个候选 registry 只重查订阅账号；所有订阅账号（含派生）旧缓存先在候选 map 清除。
-            const registry = await discoverAccounts(scoped, prefs)
-            const subs = await readSubscriptions(scoped, prefs, registry)
-            const nextCache = new Map(providerCache)
-            const subscriptionIds = new Set()
-            for (const account of [...(publishedProviderView.registry?.accounts ?? []), ...registry.accounts]) {
-              const source = PROVIDER_SOURCES.find((item) => item.id === account.family)
-              if (source?.kind === 'subscription') subscriptionIds.add(account.id)
+            // 重复 POST 合并到同一轮订阅重查，返回同一结果
+            if (subscriptionRefresh === null) {
+              subscriptionRefresh = (async () => {
+                // 用一个候选 registry 只重查订阅账号；所有订阅账号（含派生）旧缓存先在候选 map 清除。
+                const registry = await discoverAccounts(scoped, prefs)
+                const subs = await readSubscriptions(scoped, prefs, registry)
+                const nextCache = new Map(providerCache)
+                const subscriptionIds = new Set()
+                for (const account of [...(publishedProviderView.registry?.accounts ?? []), ...registry.accounts]) {
+                  const source = PROVIDER_SOURCES.find((item) => item.id === account.family)
+                  if (source?.kind === 'subscription') subscriptionIds.add(account.id)
+                }
+                const failuresById = new Map((subs.failures ?? []).map((item) => [item.id, item]))
+                for (const id of subscriptionIds) {
+                  const account = registry.byId?.[id] ?? publishedProviderView.registry?.byId?.[id]
+                  const previous = nextCache.get(id)
+                  const failure = failuresById.get(id)
+                  const oldWindows = Array.isArray(previous?.data?.windows)
+                    ? previous.data.windows
+                    : Array.isArray(previous?.data?.plans) ? previous.data.plans : []
+                  if (account?.primary === false && failure !== undefined && previous?.data?.kind === 'subscription' && oldWindows.length > 0) {
+                    const at = Date.now()
+                    nextCache.set(id, {
+                      ...previous, at, ok: false,
+                      data: { ...previous.data, _stale: true, _quotaError: failure.error },
+                      promise: null, until: at + 10000,
+                    })
+                  } else {
+                    nextCache.delete(id)
+                  }
+                }
+                for (const item of subs) {
+                  nextCache.set(item.id, { at: Date.now(), ok: true, data: item, promise: null })
+                }
+                const view = Object.freeze({ registry, snapshots: Object.freeze(snapshotsFromCache(nextCache)) })
+                providerCache = nextCache
+                publishProviderView(view.registry, view.snapshots)
+                providerCacheMeta = { ...providerCacheMeta, at: Date.now(), probeStartedAt: Date.now(), hadProviders: true, degraded: false }
+                if (stampProviderKinds(state, subs, registry)) flusher.schedule()
+                logAdapterEvents(logger, subs)
+                logAdapterFailures(logger, subs.failures)
+                const result = { refreshed: subs.map((item) => item.id) }
+                logger.info('provider', 'subscriptions.refreshed', { ids: result.refreshed })
+                return result
+              })().finally(() => { subscriptionRefresh = null })
             }
-            const failuresById = new Map((subs.failures ?? []).map((item) => [item.id, item]))
-            for (const id of subscriptionIds) {
-              const account = registry.byId?.[id] ?? publishedProviderView.registry?.byId?.[id]
-              const previous = nextCache.get(id)
-              const failure = failuresById.get(id)
-              const oldWindows = Array.isArray(previous?.data?.windows)
-                ? previous.data.windows
-                : Array.isArray(previous?.data?.plans) ? previous.data.plans : []
-              if (account?.primary === false && failure !== undefined && previous?.data?.kind === 'subscription' && oldWindows.length > 0) {
-                const at = Date.now()
-                nextCache.set(id, {
-                  ...previous, at, ok: false,
-                  data: { ...previous.data, _stale: true, _quotaError: failure.error },
-                  promise: null, until: at + 10000,
-                })
-              } else {
-                nextCache.delete(id)
-              }
-            }
-            for (const item of subs) {
-              nextCache.set(item.id, { at: Date.now(), ok: true, data: item, promise: null })
-            }
-            providerCache = nextCache
-            publishProviderView(registry, snapshotsFromCache(nextCache))
-            providerCacheMeta = { ...providerCacheMeta, at: Date.now(), probeStartedAt: Date.now(), hadProviders: true, degraded: false }
-            if (stampProviderKinds(state, subs, registry)) flusher.schedule()
-            logAdapterEvents(logger, subs)
-            logAdapterFailures(logger, subs.failures)
-            logger.info('provider', 'subscriptions.refreshed', { ids: subs.map((item) => item.id) })
-            json(res, 200, { ok: true, data: { refreshed: subs.map((item) => item.id) } })
+            const done = await subscriptionRefresh
+            json(res, 200, { ok: true, data: done })
             return
           }
           if (url.pathname === `${ROUTE_PREFIX}/pricing/reprice` && req.method === 'POST') {
@@ -931,7 +943,15 @@ export function apply(ctx) {
       logger.info('provider', 'startup.refresh', { reason: 'startup', refreshMs: refreshMsOf() })
       await refreshProviderCache().catch(() => { /* 启动探测失败按空/旧缓存构建，由后续拍点重试 */ })
     }
-    void startupRefresh().catch(() => {})
+    // 启动 gate：等宿主依赖服务就绪后再起首轮探测，避免把「凭据服务尚未就绪」误判成缺凭据。
+    // 旧宿主没有 ctx.inject 或服务永远不来时，仍按原来路径立即启动（不阻塞插件）。
+    const deps = ['credentials', 'llm', 'settings']
+    const start = () => { void startupRefresh().catch(() => {}) }
+    if (typeof ctx.inject !== 'function' || deps.every((name) => scoped.get?.(name) !== undefined)) {
+      start()
+    } else {
+      try { ctx.inject(deps, start) } catch { start() }
+    }
     return off
   })
 }
